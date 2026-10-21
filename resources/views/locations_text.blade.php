@@ -301,6 +301,8 @@
     @include('partials.app_navigation')
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap-timepicker/0.5.2/js/bootstrap-timepicker.min.js"></script>
+    {{-- SweetAlert2 (same CDN build used on the Quick Set page) for the Save result popup --}}
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 
     <script type="text/javascript">
     	$(function(){
@@ -399,7 +401,14 @@
               });
               
               // Handle save location text data
+              // The result is shown with SweetAlert2 (Swal) instead of alert(), because phone webviews
+              // inside Shopify often never display native alert() popups, while Swal is drawn inside the page.
               $(document).on('click', '#save_btn', function(e){
+                var $btn = $(this);
+
+                // Instant feedback on tap: lock the button (also stops double-taps firing two saves) while the request runs.
+                $btn.prop('disabled', true).text('Saving...');
+
                 $.ajax({
                     url:"{{ route('locations_text.store') }}/" + $("#strFilterLocation").val(),
                     type:"PUT",
@@ -407,10 +416,25 @@
                     cache:false,
                     dataType:"json",
                     success:function(data){
-                        alert('Locations Text Data Saved Successfully');
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'Saved',
+                            text: 'Locations Text Data Saved Successfully',
+                            confirmButtonText: 'Close'
+                        });
                     },
                     error: function (request, status, error) {
-                        alert('error saving Locations Text Data');
+                        // getAjaxErrorMessage (from partials.app_navigation) pulls the server's reason out of the response.
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'Unable to save',
+                            text: 'Error saving Locations Text Data: ' + getAjaxErrorMessage(request, 'Unknown error'),
+                            confirmButtonText: 'Close'
+                        });
+                    },
+                    complete: function(){
+                        // Runs after success or error: unlock the button and restore its label.
+                        $btn.prop('disabled', false).text('Save');
                     }
                 });
               });
