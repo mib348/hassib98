@@ -6,11 +6,15 @@ use App\Helpers\MqttHelper;
 use App\Models\Locations;
 use App\Models\PiStatus;
 use App\Models\StoreLocations;
+use App\Support\MasterAdmin;
+use Assert\AssertionFailedException;
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
+use Osiset\ShopifyApp\Objects\Values\SessionToken;
 
 class TechAdminController extends Controller
 {
@@ -29,14 +33,74 @@ class TechAdminController extends Controller
     ];
 
     /**
+     * PASSWORD GATE for every Tech Admin data/command endpoint.
+     *
+     * Tech Admin shares Master Admin's password and signed-in session
+     * (MasterAdmin::authenticated checks the password fingerprint and the expiry).
+     * Without that session, the status list, Check PI, single-device commands and
+     * the bulk commands (open/close every door, restart every device) must not run,
+     * so they answer "401 sign-in required" BEFORE any MQTT message is sent.
+     *
+     * The page itself (index) is excluded here on purpose: instead of a bare 401 it
+     * renders the sign-in form, exactly like the Master Admin page does.
+     */
+    public function __construct()
+    {
+        $this->middleware(function (Request $request, Closure $next) {
+            return $this->hasAccess($request)
+                ? $next($request)
+                : response()->json(['message' => 'Tech Admin sign-in is required.'], 401);
+        })->except('index');
+    }
+
+    /**
+     * Two ways in, depending on WHERE the page is open:
+     *
+     * 1. Inside the Shopify admin (embedded app). The browser blocks our session
+     *    cookie there (it is a third-party cookie inside admin.shopify.com's
+     *    iframe), so a password sign-in can never stick. Instead the page's jQuery
+     *    and fetch calls already carry "Authorization: Bearer <Shopify session
+     *    token>" (see partials/app_navigation). That token is signed by Shopify
+     *    with this app's secret and only exists for someone logged in to the
+     *    store's Shopify admin, so a VALID token is the access proof here.
+     *    When a Bearer token is present it is the ONLY thing that counts: an
+     *    invalid/expired one is refused even if a password session exists.
+     *
+     * 2. Everywhere else (direct URL, Master Admin shell): the shared Master Admin
+     *    password session, checked by MasterAdmin::authenticated().
+     */
+    private function hasAccess(Request $request): bool
+    {
+        $token = $request->bearerToken();
+        if ($token === null) {
+            return MasterAdmin::authenticated($request);
+        }
+
+        try {
+            // Verifies the signature (app secret), audience/shop and expiry;
+            // throws if anything is wrong.
+            SessionToken::fromNative($token);
+
+            return true;
+        } catch (AssertionFailedException) {
+            return false;
+        }
+    }
+
+    /**
      * Render the embedded Shopify admin page shell.
      *
      * The table body is filled by the JSON polling endpoint so the initial
      * page stays small and follows the same admin-page pattern as other views.
+     *
+     * "authenticated" tells the view whether to show the real page (signed in)
+     * or only the password form (not signed in / session expired / password changed).
      */
-    public function index()
+    public function index(Request $request)
     {
-        return view('tech_admin');
+        return view('tech_admin', [
+            'authenticated' => MasterAdmin::authenticated($request),
+        ]);
     }
 
     /**

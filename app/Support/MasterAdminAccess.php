@@ -9,7 +9,10 @@ class MasterAdminAccess
 {
     public function handle(Request $request, Closure $next)
     {
-        $master = $request->is('master/admin', 'master/admin/*');
+        // Tech Admin shares the Master Admin password, so its pages and JSON also
+        // get the "Cache-Control: no-store" header below: after signing out, the
+        // browser's Back button must not show a cached copy of the protected page.
+        $master = $request->is('master/admin', 'master/admin/*', 'tech/admin', 'tech/admin/*');
         $frame = $request->query->has('master_frame');
         if (! $master && ! $frame) {
             return $next($request);

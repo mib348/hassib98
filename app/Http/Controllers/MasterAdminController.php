@@ -34,7 +34,7 @@ class MasterAdminController extends Controller
         if (! $valid) {
             RateLimiter::hit($key, 60);
 
-            return redirect()->route('master_admin.index', ['section' => $section])
+            return $this->redirectAfterAccessChange($request, $section)
                 ->withErrors(['password' => 'Unable to sign in with that password.']);
         }
 
@@ -45,7 +45,7 @@ class MasterAdminController extends Controller
             'expires_at' => now()->addMinutes((int) config('session.lifetime'))->timestamp,
         ]);
 
-        return redirect()->route('master_admin.index', ['section' => $section]);
+        return $this->redirectAfterAccessChange($request, $section);
     }
 
     public function logout(Request $request)
@@ -53,9 +53,27 @@ class MasterAdminController extends Controller
         $request->session()->forget('master_admin');
         $request->session()->regenerate();
 
-        return redirect()->route('master_admin.index', [
-            'section' => MasterAdmin::section($request->input('section')),
-        ]);
+        return $this->redirectAfterAccessChange($request, MasterAdmin::section($request->input('section')));
+    }
+
+    /**
+     * Decide where to send the user after signing in, failing to sign in, or signing out.
+     *
+     * The Tech Admin page reuses this exact login/logout logic (same password, same
+     * session, same 5-attempts-per-minute limit) through its own routes named
+     * "tech_admin.login" / "tech_admin.logout". Those users go back to the Tech Admin
+     * page they came from, keeping its original query string - for example Shopify's
+     * "host"/"shop" values, so the page stays in its embedded Shopify layout.
+     * Everyone else goes back to the Master Admin shell with the chosen section.
+     *
+     * Both targets are built from OUR OWN route names, so a visitor can never use
+     * these values to redirect someone to a different website.
+     */
+    private function redirectAfterAccessChange(Request $request, string $section)
+    {
+        return $request->routeIs('tech_admin.*')
+            ? redirect()->route('tech_admin.index', $request->query())
+            : redirect()->route('master_admin.index', ['section' => $section]);
     }
 
     public function session(Request $request)

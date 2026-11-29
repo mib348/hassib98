@@ -53,6 +53,15 @@ Route::prefix('master/admin')->name('master_admin.')->group(function () {
 
     // Route::get('/drivers_admin', [DriverController::class, 'drivers_admin'])->name('drivers_admin');
     Route::get('/drivers/{uuid}', [DriverController::class, 'display'])->name('drivers.display');
+    // Live AI badge status for the ADMIN drivers page. Returns freshly rendered badge HTML for the
+    // given fulfillment ids so a "Processing" badge can flip to its final count without a page
+    // reload. Declared BEFORE Route::resource so it is matched ahead of the generic show route.
+    Route::get('/drivers/{uuid}/ai-status', [DriverController::class, 'aiStatus'])->name('drivers.ai_status');
+    // Signed, session-less download of one fulfillment's private AI photo copy, so the Kaggle GPU
+    // runner (which has no app login) can fetch it. `signed:relative` validates only the path+query,
+    // so a proxy/https scheme difference cannot break the signature, and the link expires. Declared
+    // BEFORE Route::resource so it is matched ahead of the generic show route.
+    Route::get('/drivers/ai-copy/{id}', [DriverController::class, 'aiCopy'])->whereNumber('id')->middleware('signed:relative')->name('drivers.ai_copy');
     Route::resource('drivers', DriverController::class);
     Route::resource('drivers_additional', DriverAdditionalController::class);
 
@@ -85,6 +94,15 @@ Route::get('/getImmediateInventoryByLocationForYesterday/{location?}', [ShopifyC
 // Tech Admin is intentionally available outside the embedded Shopify app so
 // operators can open the monitoring page directly. These routes therefore sit
 // outside verify.shopify while the controller still validates every request.
+//
+// PASSWORD PROTECTION: Tech Admin uses the SAME shared password (MASTER_ADMIN_PASSWORD)
+// and the SAME signed-in session as Master Admin. Signing in on either page unlocks both.
+// - GET /tech/admin shows a sign-in form until the password has been entered.
+// - The data/command endpoints below answer 401 until then (see TechAdminController).
+// - login/logout reuse MasterAdminController (same rate limit, same password check);
+//   it notices these "tech_admin.*" route names and sends the user back to Tech Admin.
+Route::post('/tech/admin/login', [\App\Http\Controllers\MasterAdminController::class, 'login'])->name('tech_admin.login');
+Route::post('/tech/admin/logout', [\App\Http\Controllers\MasterAdminController::class, 'logout'])->name('tech_admin.logout');
 Route::get('/tech/admin', [TechAdminController::class, 'index'])->name('tech_admin.index');
 Route::get('/tech/admin/statuses', [TechAdminController::class, 'statuses'])->name('tech_admin.statuses');
 Route::post('/tech/admin/check-pi', [TechAdminController::class, 'checkPi'])->name('tech_admin.check_pi');

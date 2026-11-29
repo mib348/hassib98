@@ -5,6 +5,16 @@
         || request()->filled('shop')
         || request()->filled('host')
         || request()->boolean('embedded'));
+
+    // Which version of the page to render:
+    // - Embedded in the Shopify admin: the full page shell. No password form here,
+    //   because the browser blocks our session cookie inside Shopify's iframe (a
+    //   sign-in could never stick; it failed with "419 Page Expired"). The shell
+    //   holds no data: every row and every command goes through the endpoints,
+    //   which only answer requests carrying a valid Shopify session token.
+    // - Everywhere else: the full page only after the Master Admin password
+    //   ($authenticated from TechAdminController@index), otherwise the sign-in card.
+    $techAdminUnlocked = $techAdminEmbedded || $authenticated;
 @endphp
 @extends($techAdminEmbedded ? 'shopify-app::layouts.default' : 'layouts.app')
 
@@ -89,6 +99,40 @@
         text-align: left;
         max-width: 320px;
     }
+
+    /* SIGN-IN SCREEN (only rendered when nobody is signed in).
+       The screen covers the whole visible window (position: fixed + inset: 0),
+       so the card sits in the true middle of the page on every device and in
+       both layouts, whatever the layout itself puts above the content.
+       - display: flex + the card's "margin: auto" centres it both ways. Unlike
+         align-items: center, margin: auto never cuts off the top of the card
+         when the window is shorter than the card (landscape phone, open
+         on-screen keyboard); the screen simply scrolls instead (overflow-y).
+       - padding: 1rem keeps a 16px gap so the card never touches the screen
+         edges on phones.
+       - The light Bootstrap background makes the white card stand out. */
+    .tech-admin-login-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 1030;
+        display: flex;
+        overflow-y: auto;
+        padding: 1rem;
+        background-color: var(--bs-tertiary-bg);
+    }
+
+    /* The card fills a phone's width but stops at a comfortable reading width
+       (26rem ~ 416px) on tablets and desktops. */
+    .tech-admin-login {
+        width: min(100%, 26rem);
+        margin: auto;
+    }
+
+    /* 44px is the minimum comfortable touch-target height on phones. */
+    .tech-admin-login .form-control,
+    .tech-admin-login .btn {
+        min-height: 44px;
+    }
 </style>
 @endsection
 
@@ -109,6 +153,15 @@
 </s-page>
 @endif
 
+{{-- PASSWORD PROTECTION ($techAdminUnlocked is set at the top of this file)
+     true  = embedded in Shopify (data protected by the Shopify session token), or
+             signed in with the shared Master Admin password -> real page below.
+     false = show ONLY the centred sign-in card (no table, no device buttons, no
+             polling). The card carries its own "Tech Admin" title, so the plain
+             heading below is only rendered on the real page.
+     The form posts to /tech/admin/login with the current query string, so after
+     signing in the user returns to this same page. --}}
+@if($techAdminUnlocked)
 {{-- Plain heading shown only in standalone mode (see the styles block); embedded
      mode uses the native <s-page heading="Tech Admin"> above. --}}
 <h1 class="tech-admin-standalone-heading h4 px-2 pt-2 mb-0">Tech Admin</h1>
@@ -129,8 +182,18 @@ Internet strength: checked every 5 minutes'])
         <span class="fw-semibold">Pi status table</span>
         @include('partials.admin_help_tooltip', ['text' => 'Each row combines database location and store mapping with the most recent Pi heartbeat stored in Laravel. The door column prefers lock_status plus door_sensor_status from the Pi payload and falls back to the older legacy door_status when needed.'])
     </div>
-    <div class="d-flex justify-content-end mb-2">
+    <div class="d-flex justify-content-end align-items-center gap-2 mb-2">
         <span class="tech-admin-meta" id="tech-admin-last-updated">Last update: waiting for first refresh</span>
+        {{-- Logout ends the shared admin sign-in for this browser (Master Admin too,
+             because both pages share one password session). Hidden inside the
+             Master Admin shell, which already has its own Logout button, and
+             inside Shopify, where access comes from the Shopify login instead. --}}
+        @if(! request()->attributes->get('master_frame') && ! $techAdminEmbedded)
+            <form method="POST" action="{{ route('tech_admin.logout', request()->query()) }}" class="m-0">
+                @csrf
+                <button type="submit" class="btn btn-sm btn-outline-secondary">Logout</button>
+            </form>
+        @endif
     </div>
     <div class="admin-help-row">
         <span class="fw-semibold">Device commands</span>
@@ -175,6 +238,23 @@ Internet strength: checked every 5 minutes'])
         </table>
     </div>
 </div>
+@else
+{{-- Full-window screen that centres the sign-in card (see .tech-admin-login-screen).
+     Card padding grows from 1rem on phones to 1.5rem from the "sm" width (576px) up. --}}
+<div class="tech-admin-login-screen">
+    <form class="tech-admin-login card shadow-sm" method="POST" action="{{ route('tech_admin.login', request()->query()) }}">
+        <div class="card-body p-3 p-sm-4">
+            @csrf
+            <h1 class="h4 mb-1">Tech Admin</h1>
+            <p class="text-body-secondary mb-3">Enter the Master Admin password to open Tech Admin.</p>
+            <label for="tech-admin-password" class="form-label">Password</label>
+            <input id="tech-admin-password" name="password" type="password" class="form-control" autocomplete="current-password" required autofocus @if($errors->has('password')) aria-invalid="true" aria-describedby="tech-admin-login-error" @endif>
+            @error('password')<p id="tech-admin-login-error" class="text-danger mt-2 mb-0" role="alert">{{ $message }}</p>@enderror
+            <button class="btn btn-primary w-100 mt-3" type="submit">Sign in</button>
+        </div>
+    </form>
+</div>
+@endif
 @endsection
 
 @section('scripts')
@@ -186,6 +266,9 @@ Internet strength: checked every 5 minutes'])
     @parent
     @include('partials.app_navigation')
 
+    {{-- Only a signed-in page polls statuses and wires up the device buttons; the
+         sign-in form needs none of this (the endpoints would answer 401 anyway). --}}
+    @if($techAdminUnlocked)
     <script type="text/javascript">
         $(function () {
             const statusesUrl = @json(route('tech_admin.statuses'));
@@ -203,6 +286,28 @@ Internet strength: checked every 5 minutes'])
             // The bulk flag still locks every row because it targets every device.
             const pendingLocations = new Set();
             const commandStates = new Map();
+
+            // The shared admin sign-in can end while this page is open: it expires
+            // after the session lifetime, someone pressed Logout, or the password
+            // was changed. The server then answers 401 (sign-in required) or 419
+            // (outdated security token) and did NOT run the request. Reloading
+            // shows the password form again (or, if still signed in, a fresh token).
+            // The embedded page always renders its shell, so reloading it would
+            // just loop; it opens the plain sign-in page instead (only reachable
+            // if the Shopify token is refused, which a real admin never sees).
+            // Returns true when it navigated, so callers can skip their own error UI.
+            function reloadWhenSignedOut(xhr) {
+                if (xhr.status !== 401 && xhr.status !== 419) {
+                    return false;
+                }
+
+                if (@json($techAdminEmbedded)) {
+                    window.location.href = @json(route('tech_admin.index'));
+                } else {
+                    window.location.reload();
+                }
+                return true;
+            }
 
             function escapeHtml(value) {
                 return $('<div>').text(value ?? '').html();
@@ -380,6 +485,9 @@ Internet strength: checked every 5 minutes'])
                         initializeAdminHelpTooltips();
                     },
                     error: function (xhr) {
+                        if (reloadWhenSignedOut(xhr)) {
+                            return;
+                        }
                         const errorMessage = window.getAjaxErrorMessage(xhr, 'Unable to load Pi status rows.');
                         // Keep command feedback and pending controls visible if a poll
                         // fails. A failed refresh must never unlock a running request.
@@ -438,6 +546,11 @@ Internet strength: checked every 5 minutes'])
                     data: requestData,
                     success: handleResponse,
                     error: function (xhr) {
+                        // 401/419 means the command was refused before any MQTT
+                        // message was sent, so "delivery unknown" would be wrong.
+                        if (reloadWhenSignedOut(xhr)) {
+                            return;
+                        }
                         const response = xhr.responseJSON;
                         // HTTP 500 can contain a complete set of failed publishes.
                         // Transport failures are uncertain: never claim nothing was
@@ -547,4 +660,5 @@ Internet strength: checked every 5 minutes'])
             });
         });
     </script>
+    @endif
 @endsection
