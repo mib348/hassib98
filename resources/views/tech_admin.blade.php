@@ -182,18 +182,37 @@ Internet strength: checked every 5 minutes'])
         <span class="fw-semibold">Pi status table</span>
         @include('partials.admin_help_tooltip', ['text' => 'Each row combines database location and store mapping with the most recent Pi heartbeat stored in Laravel. The door column prefers lock_status plus door_sensor_status from the Pi payload and falls back to the older legacy door_status when needed.'])
     </div>
-    <div class="d-flex justify-content-end align-items-center gap-2 mb-2">
-        <span class="tech-admin-meta" id="tech-admin-last-updated">Last update: waiting for first refresh</span>
-        {{-- Logout ends the shared admin sign-in for this browser (Master Admin too,
-             because both pages share one password session). Hidden inside the
-             Master Admin shell, which already has its own Logout button, and
-             inside Shopify, where access comes from the Shopify login instead. --}}
-        @if(! request()->attributes->get('master_frame') && ! $techAdminEmbedded)
-            <form method="POST" action="{{ route('tech_admin.logout', request()->query()) }}" class="m-0">
-                @csrf
-                <button type="submit" class="btn btn-sm btn-outline-secondary">Logout</button>
-            </form>
-        @endif
+    {{-- PI Status filter (left) + last update / Logout (right). On phones the two
+         parts stack; from the "sm" width (576px) they sit side by side.
+         The filter only changes which rows are SHOWN; bulk buttons still target
+         every location. "Offline 7+ days" uses the server's long_offline flag
+         (TechAdminController::LONG_OFFLINE_AFTER_SECONDS). --}}
+    <div class="row g-2 align-items-end mb-2">
+        <div class="col-12 col-sm-6 col-lg-3">
+            <label for="tech-admin-status-filter" class="form-label fw-bold admin-help-label">PI Status
+                @include('partials.admin_help_tooltip', ['text' => 'Filter locations by PI Status: Online, Offline, Offline 7+ days, or Unknown. Offline 7+ days shows only offline locations that have sent nothing for more than 7 days, so a lasting problem stands out from a short internet drop. Unknown includes locations without a recorded Pi status; All locations shows every location.'])
+            </label>
+            <select id="tech-admin-status-filter" class="form-select" aria-label="Filter locations by PI status">
+                <option value="all" selected>All locations</option>
+                <option value="online">Online</option>
+                <option value="offline">Offline</option>
+                <option value="offline_7_days">Offline 7+ days</option>
+                <option value="unknown">Unknown</option>
+            </select>
+        </div>
+        <div class="col-12 col-sm-6 col-lg-9 d-flex justify-content-sm-end align-items-center gap-2">
+            <span class="tech-admin-meta" id="tech-admin-last-updated">Last update: waiting for first refresh</span>
+            {{-- Logout ends the shared admin sign-in for this browser (Master Admin too,
+                 because both pages share one password session). Hidden inside the
+                 Master Admin shell, which already has its own Logout button, and
+                 inside Shopify, where access comes from the Shopify login instead. --}}
+            @if(! request()->attributes->get('master_frame') && ! $techAdminEmbedded)
+                <form method="POST" action="{{ route('tech_admin.logout', request()->query()) }}" class="m-0">
+                    @csrf
+                    <button type="submit" class="btn btn-sm btn-outline-secondary">Logout</button>
+                </form>
+            @endif
+        </div>
     </div>
     <div class="admin-help-row">
         <span class="fw-semibold">Device commands</span>
@@ -287,6 +306,10 @@ Internet strength: checked every 5 minutes'])
             const pendingLocations = new Set();
             const commandStates = new Map();
 
+            // Some browsers restore form controls on reload; every page load starts
+            // with the complete location list, so reset the filter explicitly.
+            $('#tech-admin-status-filter').val('all');
+
             // The shared admin sign-in can end while this page is open: it expires
             // after the session lifetime, someone pressed Logout, or the password
             // was changed. The server then answers 401 (sign-in required) or 419
@@ -379,9 +402,43 @@ Internet strength: checked every 5 minutes'])
                 ].join('');
             }
 
-            function renderRows(rows) {
+            // The dropdown value, or 'all' for anything unexpected.
+            function getSelectedPiStatusFilter() {
+                const selectedFilter = ($('#tech-admin-status-filter').val() || 'all').toString().toLowerCase();
+
+                return ['online', 'offline', 'offline_7_days', 'unknown'].includes(selectedFilter) ? selectedFilter : 'all';
+            }
+
+            // statusRows always keeps the COMPLETE server list; this only picks the
+            // rows to display. "offline_7_days" trusts the server's long_offline flag
+            // (offline and silent for more than 7 days) instead of re-doing date math
+            // in the browser, so browser clocks and time zones cannot change it.
+            function filterRowsByPiStatus(rows, selectedFilter) {
+                if (selectedFilter === 'all') {
+                    return rows;
+                }
+
+                return rows.filter(function (row) {
+                    if (selectedFilter === 'offline_7_days') {
+                        return row.long_offline === true;
+                    }
+
+                    return (row.pi_status || 'unknown').toString().toLowerCase() === selectedFilter;
+                });
+            }
+
+            function emptyRowsMessage(selectedFilter) {
+                return {
+                    online: 'No online locations found.',
+                    offline: 'No offline locations found.',
+                    offline_7_days: 'No locations offline for 7 or more days found.',
+                    unknown: 'No locations with an unknown PI status found.'
+                }[selectedFilter] || 'No active locations found.';
+            }
+
+            function renderRows(rows, selectedFilter) {
                 if (!rows.length) {
-                    return '<tr><td colspan="14" class="text-center text-muted">No active locations found.</td></tr>';
+                    return '<tr><td colspan="14" class="text-center text-muted">' + escapeHtml(emptyRowsMessage(selectedFilter)) + '</td></tr>';
                 }
 
                 return rows.map(function (row, index) {
@@ -390,7 +447,8 @@ Internet strength: checked every 5 minutes'])
             }
 
             function renderCurrentRows() {
-                $('#techAdminTable tbody').html(renderRows(statusRows));
+                const selectedFilter = getSelectedPiStatusFilter();
+                $('#techAdminTable tbody').html(renderRows(filterRowsByPiStatus(statusRows, selectedFilter), selectedFilter));
                 // Newly rendered buttons must inherit the in-flight request lock.
                 $('.js-tech-device-action').each(function () {
                     $(this).prop('disabled', isDispatching || pendingLocations.has($(this).data('location')));
@@ -577,6 +635,13 @@ Internet strength: checked every 5 minutes'])
                     }
                 });
             }
+
+            // Re-draw from the cached full list. Pending per-location locks and
+            // command results live outside the DOM, so changing the filter while
+            // a request runs is safe and never unlocks a busy row.
+            $(document).on('change', '#tech-admin-status-filter', function () {
+                renderCurrentRows();
+            });
 
             $(document).on('click', '.js-tech-bulk-command', function () {
                 if (isDispatching || pendingLocations.size > 0 || !statusesReady || !statusRows.length) {

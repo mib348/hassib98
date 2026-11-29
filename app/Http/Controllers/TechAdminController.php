@@ -25,6 +25,16 @@ class TechAdminController extends Controller
      */
     private const STALE_AFTER_SECONDS = 20;
 
+    /**
+     * "Offline 7+ days" filter: a location counts as LONG offline when its Pi is
+     * offline and Laravel last heard from it more than 7 days ago.
+     * Why last_seen_at: the MQTT subscriber stamps it with "now" on EVERY status
+     * message, including the broker's "offline" last-will. A silent Pi sends
+     * nothing, so last_seen_at stays at the moment it went quiet = offline since.
+     * Short internet hiccups (hours, a day) therefore never reach this filter.
+     */
+    private const LONG_OFFLINE_AFTER_SECONDS = 7 * 24 * 60 * 60;
+
     private const DEVICE_COMMANDS = [
         'test_internet_connection',
         'restart_device',
@@ -441,6 +451,11 @@ class TechAdminController extends Controller
             'store' => $storeName,
             'client_id' => $status?->client_id,
             'pi_status' => $resolvedPiStatus,
+            // true = offline AND silent for more than 7 days (see LONG_OFFLINE_AFTER_SECONDS).
+            // A row without any recorded time cannot prove 7 days, so it stays false.
+            'long_offline' => $resolvedPiStatus === 'offline'
+                && $status?->last_seen_at instanceof CarbonInterface
+                && $this->isStale($status->last_seen_at, self::LONG_OFFLINE_AFTER_SECONDS),
             'app_status' => $resolvedAppStatus,
             'app_status_label' => $this->formatAppStatusLabel($resolvedAppStatus, $status?->app_version),
             'wifi_status' => $this->formatWifiStatus($payload['wifi_strength'] ?? null),
@@ -597,7 +612,13 @@ class TechAdminController extends Controller
         return $this->formatDateTime($status->heartbeat_at);
     }
 
-    private function isStale($lastSeenAt): bool
+    /**
+     * Has more than $afterSeconds passed since $lastSeenAt?
+     * Default = the 20-second heartbeat rule used everywhere; the "Offline 7+
+     * days" filter passes LONG_OFFLINE_AFTER_SECONDS to reuse the same
+     * Europe/Berlin time handling instead of duplicating it.
+     */
+    private function isStale($lastSeenAt, int $afterSeconds = self::STALE_AFTER_SECONDS): bool
     {
         if (! $lastSeenAt instanceof CarbonInterface) {
             return true;
@@ -609,7 +630,7 @@ class TechAdminController extends Controller
             'Europe/Berlin'
         );
 
-        return $normalizedLastSeenAt->diffInSeconds(Carbon::now('Europe/Berlin')) > self::STALE_AFTER_SECONDS;
+        return $normalizedLastSeenAt->diffInSeconds(Carbon::now('Europe/Berlin')) > $afterSeconds;
     }
 
     private function formatDateTime($value): ?string
