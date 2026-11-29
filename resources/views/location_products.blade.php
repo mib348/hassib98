@@ -190,7 +190,7 @@
             <!-- Preorders Table -->
             <div class="d-flex flex-wrap align-items-center mb-2" style="gap: 10px;">
                 <h5 class="mb-0 admin-help-label">PreOrder Inventory
-                    @include('partials.admin_help_tooltip', ['text' => 'Preorder inventory controls planned quantities by weekday. Save All writes all visible weekday changes, while Import Default Menu repopulates the table from the default menu setup for the selected location.'])
+                    @include('partials.admin_help_tooltip', ['text' => 'Preorder inventory controls planned quantities by weekday. Save All writes all visible weekday changes, Import Default Menu repopulates the table from the default menu setup for the selected location, and Set Infinite Qty sets every product in the table to 999 (unlimited) without saving.'])
                 </h5>
                 <button type="button" class="btn btn-primary btn-sm save-all-days_btn" data-inventory-type="preorder">
                     Save All
@@ -202,6 +202,14 @@
                     <div class="spinner-border spinner-border-sm text-danger loading-icon" role="status" data-inventory-type="preorder"></div>
                 </button>
                 @include('partials.admin_help_tooltip', ['text' => 'Replace the selected location\'s preorder product rows with the current default menu setup.'])
+                {{-- "Set Infinite Qty" = one-click way to make every preorder product in the table
+                     unlimited. 999 is the "unlimited" quantity value (it is the extra option only
+                     preorder quantity dropdowns have). The click handler below only fills 999 into
+                     the dropdowns, saving is still done with Save All, so this button needs no spinner. --}}
+                <button type="button" class="btn btn-warning btn-sm set_infinite_qty_btn" data-inventory-type="preorder">
+                    Set Infinite Qty
+                </button>
+                @include('partials.admin_help_tooltip', ['text' => 'Set the quantity of every product in the preorder table to 999 (unlimited) on all weekdays. This only changes the dropdowns, press Save All to store it.'])
             </div>
             <form id="location_products_form_preorder" class="clearfix">
                 <input type="hidden" name="inventory_type" value="preorder">
@@ -285,6 +293,8 @@
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/js/fontawesome.min.js" integrity="sha512-NeFv3hB6XGV+0y96NVxoWIkhrs1eC3KXBJ9OJiTFktvbzJ/0Kk7Rmm9hJ2/c2wJjy6wG0a0lIgehHjCTDLRwWw==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.6.0/js/solid.min.js" integrity="sha512-L2znesU64H/rvdnaD4WBaRAmEcGvhBsVLXygPkhpgpUwcgjymD4amy68shdgZgLiIvyvV/vHRXAM4mTV8xqp+Q==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+    {{-- SweetAlert2 (same CDN build used on the Quick Set and Locations pages) for the Set Infinite Qty "nothing to set" popup --}}
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
     <script type="text/javascript">
         $(function(){
             const resolveAjaxErrorMessage = window.getAjaxErrorMessage || function(xhr, fallbackMessage) {
@@ -493,6 +503,8 @@
             $(document).on('click', '.save-all-days_btn', function() {
                 const location = $('#strFilterLocation').val();
                 const inventoryType = $(this).data('inventory-type');
+                // Only the spinner inside THIS button is shown while it saves (not the ones of the buttons next to it).
+                const $loadingIcon = $(this).find('.loading-icon');
                 $(".remove-product-btn").prop('disabled', true);
                 $(".remove-product-btn").attr('disabled', true);
 
@@ -501,7 +513,7 @@
                     return;
                 }
 
-                $(`.loading-icon[data-inventory-type="${inventoryType}"]`).addClass('show');
+                $loadingIcon.addClass('show');
 
                 // Disable the save button while loading
                 $(this).prop('disabled', true);
@@ -540,10 +552,8 @@
                     data: formData,
                     dataType: "json",
                     success: function(data) {
-                        alert(`${inventoryType.charAt(0).toUpperCase() + inventoryType.slice(1)} Data for all days Saved Successfully`);
-
                         // Hide the loading icon
-                        $(`.loading-icon[data-inventory-type="${inventoryType}"]`).removeClass('show');
+                        $loadingIcon.removeClass('show');
 
                         // Re-enable the save button
                         $(`.save-day[data-inventory-type="${inventoryType}"]`).prop('disabled', false);
@@ -551,15 +561,17 @@
 
                         $(".remove-product-btn").prop('disabled', false);
                         $(".remove-product-btn").attr('disabled', false);
+
+                        // Show the message LAST: alert() freezes the page until OK is clicked, so the spinner
+                        // and the buttons must already be back to normal when the message appears.
+                        alert(`${inventoryType.charAt(0).toUpperCase() + inventoryType.slice(1)} Data for all days Saved Successfully`);
                     },
                     error: function(error) {
                         const errorMessage = resolveAjaxErrorMessage(error, `Unable to save ${inventoryType} data for all days.`);
                         console.error(`Error saving ${inventoryType} Data for all days:`, errorMessage, error);
-                        alert(`Error saving ${inventoryType} Data for all days: ` + errorMessage);
 
                         // Hide the loading icon on error as well
-
-                        $(`.loading-icon[data-inventory-type="${inventoryType}"]`).removeClass('show');
+                        $loadingIcon.removeClass('show');
 
                         // Re-enable the save button on error
                         $(`.save-day[data-inventory-type="${inventoryType}"]`).prop('disabled', false);
@@ -567,6 +579,9 @@
 
                         $(".remove-product-btn").prop('disabled', false);
                         $(".remove-product-btn").attr('disabled', false);
+
+                        // Show the message LAST, after the spinner is hidden (alert() freezes the page until OK is clicked).
+                        alert(`Error saving ${inventoryType} Data for all days: ` + errorMessage);
                     }
                 });
             });
@@ -574,6 +589,8 @@
             $(document).on('click', '.import_default_menu_btn', function() {
                 const location = $('#strFilterLocation').val();
                 const inventoryType = $(this).data('inventory-type');
+                // Only the spinner inside THIS button is shown while it imports (not the ones of the buttons next to it).
+                const $loadingIcon = $(this).find('.loading-icon');
                 $(".remove-product-btn").prop('disabled', true);
                 $(".remove-product-btn").attr('disabled', true);
 
@@ -582,7 +599,7 @@
                     return;
                 }
 
-                $(`.loading-icon[data-inventory-type="${inventoryType}"]`).addClass('show');
+                $loadingIcon.addClass('show');
 
                 // Disable the save button while loading
                 $(this).prop('disabled', true);
@@ -624,7 +641,7 @@
                         LoadList();
 
                         // Hide the loading icon
-                        $(`.loading-icon[data-inventory-type="${inventoryType}"]`).removeClass('show');
+                        $loadingIcon.removeClass('show');
 
                         // Re-enable the save button
                         $(`.save-day[data-inventory-type="${inventoryType}"]`).prop('disabled', false);
@@ -638,10 +655,9 @@
                     error: function(error) {
                         const errorMessage = resolveAjaxErrorMessage(error, `Unable to import ${inventoryType} data for all days.`);
                         console.error(`Error importing ${inventoryType} Data for all days:`, errorMessage, error);
-                        alert(`Error importing ${inventoryType} Data for all days: ` + errorMessage);
 
                         // Hide the loading icon on error as well
-                        $(`.loading-icon[data-inventory-type="${inventoryType}"]`).removeClass('show');
+                        $loadingIcon.removeClass('show');
 
                         // Re-enable the save button on error
                         $(`.save-day[data-inventory-type="${inventoryType}"]`).prop('disabled', false);
@@ -650,8 +666,49 @@
                         $(".remove-product-btn").prop('disabled', false);
                         $(".remove-product-btn").attr('disabled', false);
                         $(".import_default_menu_btn").attr('disabled', false);
+
+                        // Show the message LAST, after the spinner is hidden (alert() freezes the page until OK is clicked).
+                        alert(`Error importing ${inventoryType} Data for all days: ` + errorMessage);
                     }
                 });
+            });
+
+            // "Set Infinite Qty" button (preorder table only).
+            // It ONLY changes the screen: it sets the quantity dropdown next to every selected product to 999
+            // (= unlimited) on all weekdays of the table that is shown now (= the selected location).
+            // Nothing is saved or sent anywhere, the admin still presses "Save All" to store the change.
+            // Empty product slots are skipped (they keep their default quantity). If no product is selected at
+            // all (no location chosen, or the location has no preorder products yet) there is nothing to set,
+            // so a small popup says so. The popup uses SweetAlert2 (Swal) instead of alert(), because phone
+            // webviews inside Shopify often never display native popups, while Swal is drawn inside the page.
+            $(document).on('click', '.set_infinite_qty_btn', function() {
+                const inventoryType = $(this).data('inventory-type');
+
+                // Each product slot is a pair: a product dropdown (.nProductId) and a quantity dropdown
+                // (.nQuantity). They sit in the same order inside a weekday row, so the Nth product
+                // dropdown belongs to the Nth quantity dropdown.
+                let $quantitySelectsToSet = $();
+                $(`table[data-inventory-type="${inventoryType}"] tbody tr`).each(function() {
+                    const $quantitySelects = $(this).find('.nQuantity');
+
+                    $(this).find('.nProductId').each(function(index) {
+                        if ($(this).val()) {
+                            $quantitySelectsToSet = $quantitySelectsToSet.add($quantitySelects.eq(index));
+                        }
+                    });
+                });
+
+                if ($quantitySelectsToSet.length === 0) {
+                    Swal.fire({
+                        icon: 'info',
+                        title: 'Nothing to set',
+                        text: 'Select a location that has preorder products first.',
+                        confirmButtonText: 'Close'
+                    });
+                    return;
+                }
+
+                $quantitySelectsToSet.val('999');
             });
 
             function LoadList(){
