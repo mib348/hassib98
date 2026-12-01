@@ -25,6 +25,20 @@
         min-width: 80px;
     }
 
+    /* Quantity dropdown ("8" / "999"), on ALL screen sizes (laptop and phone).
+       Bootstrap's dropdown keeps a wide empty space on the right (36px) for its arrow icon, and on phones
+       the mobile rule below shrinks every dropdown's padding to 4px. In this narrow column either way
+       the number gets cut ("999" shows as "9" on laptop) or the arrow sits on top of it (phone).
+       So the quantity dropdown gets its own slim paddings: 8px left for the number, 22px right just for
+       the arrow (drawn 6px from the edge). "Two classes" (.form-select.nQuantity) beats the plain
+       ".form-select" mobile rule, so these values win on phones too. */
+    .form-select.nQuantity {
+        min-width: 64px;
+        padding-left: 8px;
+        padding-right: 22px;
+        background-position: right 6px center;
+    }
+
     .remove-product-btn{cursor:pointer;}
 
     /* Preorder Table Specifics */
@@ -114,10 +128,12 @@
             min-width: 160px !important;
         }
 
+        /* Quantity column on phones: 100px (was 70px) so the quantity dropdown ("8" or "999")
+           AND the red trash icon next to it both fit without squeezing the number out of sight. */
         .quantity-cell,
         .preorder_table .quantity-cell {
-            width: 70px !important;
-            min-width: 70px !important;
+            width: 100px !important;
+            min-width: 100px !important;
         }
         
         .save-day {
@@ -133,7 +149,7 @@
             font-size: 12px;
             padding: 4px;
         }
-        
+
         /* Adjust Immediate Inventory Table */
         .table-responsive .table {
             min-width: 800px; /* Force scroll triggered on small screens */
@@ -471,7 +487,15 @@
                     data: formData,
                     dataType: "json",
                     success: function(data) {
-                        alert(`${inventoryType.charAt(0).toUpperCase() + inventoryType.slice(1)} Data for ${day} Saved Successfully`);
+                        // Success popup drawn with SweetAlert2 (Swal) instead of alert(): phone webviews inside
+                        // Shopify often never show native alert() popups, while Swal is drawn inside the page itself,
+                        // so the "saved" message now appears on mobile exactly like on the desktop web version.
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'Saved',
+                            text: `${inventoryType.charAt(0).toUpperCase() + inventoryType.slice(1)} Data for ${day} Saved Successfully`,
+                            confirmButtonText: 'Close'
+                        });
 
                         // Hide the loading icon
                         $(`.loading-icon[data-day="${day}"][data-inventory-type="${inventoryType}"]`).removeClass('show');
@@ -485,7 +509,13 @@
                     error: function(error) {
                         const errorMessage = resolveAjaxErrorMessage(error, `Unable to save ${inventoryType} data for ${day}.`);
                         console.error(`Error saving ${inventoryType} Data for ${day}:`, errorMessage, error);
-                        alert(`Error saving ${inventoryType} Data for ${day}: ` + errorMessage);
+                        // Error popup via Swal too, so a failed save is also visible on phones (native alert() may be hidden there).
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'Unable to save',
+                            text: `Error saving ${inventoryType} Data for ${day}: ` + errorMessage,
+                            confirmButtonText: 'Close'
+                        });
 
                         // Hide the loading icon on error as well
                         $(`.loading-icon[data-day="${day}"][data-inventory-type="${inventoryType}"]`).removeClass('show');
@@ -562,9 +592,15 @@
                         $(".remove-product-btn").prop('disabled', false);
                         $(".remove-product-btn").attr('disabled', false);
 
-                        // Show the message LAST: alert() freezes the page until OK is clicked, so the spinner
-                        // and the buttons must already be back to normal when the message appears.
-                        alert(`${inventoryType.charAt(0).toUpperCase() + inventoryType.slice(1)} Data for all days Saved Successfully`);
+                        // Show the message LAST, after the spinner and buttons are back to normal.
+                        // SweetAlert2 (Swal) instead of alert(): phone webviews inside Shopify often never show
+                        // native alert() popups, while Swal is drawn inside the page, so mobile users see it too.
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'Saved',
+                            text: `${inventoryType.charAt(0).toUpperCase() + inventoryType.slice(1)} Data for all days Saved Successfully`,
+                            confirmButtonText: 'Close'
+                        });
                     },
                     error: function(error) {
                         const errorMessage = resolveAjaxErrorMessage(error, `Unable to save ${inventoryType} data for all days.`);
@@ -580,8 +616,13 @@
                         $(".remove-product-btn").prop('disabled', false);
                         $(".remove-product-btn").attr('disabled', false);
 
-                        // Show the message LAST, after the spinner is hidden (alert() freezes the page until OK is clicked).
-                        alert(`Error saving ${inventoryType} Data for all days: ` + errorMessage);
+                        // Show the message LAST, after the spinner is hidden. Swal popup so the error is visible on phones too.
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'Unable to save',
+                            text: `Error saving ${inventoryType} Data for all days: ` + errorMessage,
+                            confirmButtonText: 'Close'
+                        });
                     }
                 });
             });
