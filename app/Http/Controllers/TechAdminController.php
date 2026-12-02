@@ -397,8 +397,9 @@ class TechAdminController extends Controller
         $locations = Locations::query()
             ->where('is_active', 'Y')
             ->whereNotIn('name', ['Additional Inventory', 'Default Menu', 'Delivery'])
-            ->orderByRaw('CASE WHEN location_order IS NULL THEN 1 ELSE 0 END')
-            ->orderBy('location_order')
+            // Tech Admin lists locations alphabetically (A to Z) by name, so a
+            // location is easy to find. The table, the PI Status filter and the
+            // bulk "All" commands all read this one list, so they share the order.
             ->orderBy('name')
             ->get();
 
