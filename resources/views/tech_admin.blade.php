@@ -98,6 +98,10 @@
         white-space: pre-line;
         text-align: left;
         max-width: 320px;
+        /* A little more breathing room so the bullet lines and the blank lines
+           between paragraphs are easy to read. */
+        padding: 0.5rem 0.75rem;
+        line-height: 1.45;
     }
 
     /* SIGN-IN SCREEN (only rendered when nobody is signed in).
@@ -132,6 +136,117 @@
     .tech-admin-login .form-control,
     .tech-admin-login .btn {
         min-height: 44px;
+    }
+
+    /* DEVICE COMMANDS BAR: "Device commands (i)" heading, location count and the
+       three bulk buttons, all inside one flexible, wrapping container. */
+    .tech-admin-command-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    /* "margin-right: auto" pushes everything after the heading (the location
+       count) to the far right of the same line. */
+    .tech-admin-command-bar > .admin-help-row {
+        margin: 0 auto 0 0;
+    }
+
+    /* Phones: every bulk button takes a whole line (full width = easy to tap). */
+    @media (max-width: 575.98px) {
+        .tech-admin-command-bar .js-tech-bulk-command {
+            flex: 0 0 100%;
+        }
+    }
+
+    /* 576px and wider: the heading fills its own line (as before), and the
+       count + buttons sit together, right-aligned, on the next line. */
+    @media (min-width: 576px) {
+        .tech-admin-command-bar > .admin-help-row {
+            flex: 0 0 100%;
+            margin-bottom: 0.25rem;
+        }
+
+        .tech-admin-command-count {
+            margin-left: auto;
+        }
+    }
+
+    /* PHONE LAYOUT OF THE PI STATUS TABLE (screens narrower than 768px).
+       The table has 14 columns, far too wide for a phone (it needed long sideways
+       scrolling). On phones each location row is turned into its own "card":
+       - the header row is hidden,
+       - every row becomes a bordered box, every cell becomes one line inside it,
+       - each line shows its column name on the left (taken from the cell's
+         data-label, which renderRow() copies from the table header) and the
+         value on the right.
+       Laptops/tablets (768px and wider) keep the normal table untouched. */
+    @media (max-width: 767.98px) {
+        #techAdminTable thead {
+            display: none;
+        }
+
+        #techAdminTable,
+        #techAdminTable tbody,
+        #techAdminTable tr,
+        #techAdminTable td {
+            display: block;
+            width: 100%;
+        }
+
+        /* One card per location, with a small gap between cards. */
+        #techAdminTable tbody tr {
+            margin-bottom: 0.75rem;
+            border: 1px solid var(--bs-border-color);
+            border-radius: 0.5rem;
+            overflow: hidden;
+        }
+
+        /* One line per value: label left, value right; long values wrap.
+           flex-end keeps values that have several parts (App Status badge +
+           version) grouped together on the right; the label is pushed left by
+           its own "margin-right: auto" below. */
+        #techAdminTable td {
+            display: flex;
+            justify-content: flex-end;
+            align-items: center;
+            gap: 0.75rem;
+            text-align: right;
+            border-width: 0 0 1px 0;
+            overflow-wrap: anywhere;
+        }
+
+        #techAdminTable td:last-child {
+            border-bottom-width: 0;
+        }
+
+        /* The column name in front of each value (from data-label). */
+        #techAdminTable td[data-label]::before {
+            content: attr(data-label);
+            flex: 0 0 40%;
+            margin-right: auto;
+            font-weight: 600;
+            text-align: left;
+        }
+
+        /* "Device Commands": label on its own line, buttons underneath,
+           wrapping across the full card width. */
+        #techAdminTable td.tech-admin-commands-cell {
+            flex-direction: column;
+            align-items: stretch;
+            text-align: left;
+        }
+
+        #techAdminTable td.tech-admin-commands-cell::before {
+            flex-basis: auto;
+        }
+
+        /* Message rows ("Loading..." / "No locations...") have no label: centre them. */
+        #techAdminTable td:not([data-label]) {
+            justify-content: center;
+            text-align: center;
+        }
     }
 </style>
 @endsection
@@ -180,7 +295,13 @@ Internet strength: checked every 5 minutes'])
     </div>
     <div class="admin-help-row">
         <span class="fw-semibold">Pi status table</span>
-        @include('partials.admin_help_tooltip', ['text' => 'Each row combines database location and store mapping with the most recent Pi heartbeat stored in Laravel. The door column prefers lock_status plus door_sensor_status from the Pi payload and falls back to the older legacy door_status when needed.'])
+        @include('partials.admin_help_tooltip', ['text' => 'Each row combines:
+• the database location and store mapping
+• the most recent Pi heartbeat stored in Laravel
+
+Door Status column:
+• prefers lock_status plus door_sensor_status from the Pi payload
+• falls back to the older legacy door_status when needed'])
     </div>
     {{-- PI Status filter (left) + last update / Logout (right). On phones the two
          parts stack; from the "sm" width (576px) they sit side by side.
@@ -190,7 +311,12 @@ Internet strength: checked every 5 minutes'])
     <div class="row g-2 align-items-end mb-2">
         <div class="col-12 col-sm-6 col-lg-3">
             <label for="tech-admin-status-filter" class="form-label fw-bold admin-help-label">PI Status
-                @include('partials.admin_help_tooltip', ['text' => 'Filter locations by PI Status: Online, Offline, Offline 7+ days, or Unknown. Offline 7+ days shows only offline locations that have sent nothing for more than 7 days, so a lasting problem stands out from a short internet drop. Unknown includes locations without a recorded Pi status; All locations shows every location.'])
+                @include('partials.admin_help_tooltip', ['text' => 'Filter locations by PI Status:
+• Online
+• Offline
+• Offline 7+ days: only offline locations that have sent nothing for more than 7 days, so a lasting problem stands out from a short internet drop
+• Unknown: locations without a recorded Pi status
+• All locations: every location'])
             </label>
             <select id="tech-admin-status-filter" class="form-select" aria-label="Filter locations by PI status">
                 <option value="all" selected>All locations</option>
@@ -214,13 +340,41 @@ Internet strength: checked every 5 minutes'])
             @endif
         </div>
     </div>
-    <div class="admin-help-row">
-        <span class="fw-semibold">Device commands</span>
-        @include('partials.admin_help_tooltip', ['text' => 'Check PI Response sends the lightweight health check. Test Internet requests one manual speed test. Open Door and Close Door request the corresponding action from the Pi. The Pi must support these commands. Restart Device requests a reboot. Only the selected location is busy during an individual request; other locations remain usable. Bulk actions wait until individual requests finish. Command sent and fresh status received describe dispatch and heartbeat activity only; they do not confirm that a door opened, closed, or locked, or that a restart completed. Individual results remain in each command cell until the next action or page reload.'])
-    </div>
-    <div class="d-flex flex-wrap justify-content-end align-items-center gap-2 mb-2">
-        @include('partials.admin_help_tooltip', ['text' => 'Open All Doors, Close All Doors and Restart All Devices target all active locations in this table, including offline or unknown devices. Additional Inventory, Default Menu and Delivery are excluded. One confirmation shows the action and current location count; the server resolves the targets when the request arrives. All commands are sent before one shared status wait of up to 12 seconds. Requests are never retried automatically.'])
-        <span class="tech-admin-meta" id="tech-admin-target-count">Waiting for locations</span>
+    {{-- "Device commands" heading + bulk command bar in ONE container
+         (.tech-admin-command-bar, styles in the styles block above):
+         - Phones (below 576px): row 1 = "Device commands (i)" on the left and
+           "21 locations (i)" on the right; then each bulk button is its own
+           full-width row (easy to tap).
+         - 576px and wider: "Device commands (i)" on its own line, then the
+           location count and the three buttons on one right-aligned line
+           (the original laptop look).
+         The count and its (i) share one wrapper so they always stay together;
+         the (i) comes AFTER the count, so it shows on the right of the number. --}}
+    <div class="tech-admin-command-bar mb-2">
+        <div class="admin-help-row">
+            <span class="fw-semibold">Device commands</span>
+            @include('partials.admin_help_tooltip', ['text' => 'Buttons in each row:
+• Check PI Response: sends the lightweight health check
+• Test Internet: requests one manual speed test
+• Open Door / Close Door: request that action from the Pi (the Pi must support these commands)
+• Restart Device: requests a reboot
+
+Only the selected location is busy during an individual request; other locations remain usable. Bulk actions wait until individual requests finish.
+
+"Command sent" and "fresh status received" describe dispatch and heartbeat activity only. They do not confirm that a door opened, closed, or locked, or that a restart completed.
+
+Individual results remain in each command cell until the next action or page reload.'])
+        </div>
+        <div class="tech-admin-command-count d-flex align-items-center gap-2">
+            <span class="tech-admin-meta" id="tech-admin-target-count">Waiting for locations</span>
+            @include('partials.admin_help_tooltip', ['text' => 'Open All Doors, Close All Doors and Restart All Devices target all active locations in this table:
+• including offline or unknown devices
+• excluding Additional Inventory, Default Menu and Delivery
+
+One confirmation shows the action and current location count; the server resolves the targets when the request arrives.
+
+All commands are sent before one shared status wait of up to 12 seconds. Requests are never retried automatically.'])
+        </div>
         <button type="button" class="btn btn-sm btn-primary js-tech-bulk-command" data-command="open_door" data-label="Open All Doors" disabled>Open All Doors</button>
         <button type="button" class="btn btn-sm btn-primary js-tech-bulk-command" data-command="close_door" data-label="Close All Doors" disabled>Close All Doors</button>
         <button type="button" class="btn btn-sm btn-danger js-tech-bulk-command" data-command="restart_device" data-label="Restart All Devices" disabled>Restart All Devices</button>
@@ -305,6 +459,12 @@ Internet strength: checked every 5 minutes'])
             // The bulk flag still locks every row because it targets every device.
             const pendingLocations = new Set();
             const commandStates = new Map();
+            // Column names read once from the table header (<th> texts, e.g. "PI Status").
+            // renderRow() puts them on each cell as data-label for the phone card layout,
+            // so the names live only in the header HTML and are never typed twice.
+            const columnLabels = $('#techAdminTable thead th').map(function () {
+                return $(this).text().trim();
+            }).get();
 
             // Some browsers restore form controls on reload; every page load starts
             // with the complete location list, so reset the filter explicitly.
@@ -382,24 +542,37 @@ Internet strength: checked every 5 minutes'])
                     '<div class="tech-admin-command-result small mt-1" role="status">' + escapeHtml(commandStates.get(row.location) || '') + '</div>'
                 ].join('');
 
-                return [
-                    '<tr data-location-slug="' + escapeHtml(row.location_slug || '') + '">',
-                        '<td>' + escapeHtml(indexLabel || '-') + '</td>',
-                        '<td>' + escapeHtml(row.location || '-') + '</td>',
-                        '<td>' + escapeHtml(row.store || '-') + '</td>',
-                        '<td>' + escapeHtml(row.client_id || '-') + '</td>',
-                        '<td>' + renderStatusBadge(row.pi_status) + '</td>',
-                        '<td>' + renderAppStatusCell(row) + '</td>',
-                        '<td>' + escapeHtml(row.network_status || '-') + '</td>',
-                        '<td>' + escapeHtml(formatMetric(row.cpu_temp, 'C')) + '</td>',
-                        '<td>' + escapeHtml(formatMetric(row.temperature, 'C')) + '</td>',
-                        '<td>' + escapeHtml(formatMetric(row.download_mbps, 'Mbps')) + '</td>',
-                        '<td>' + escapeHtml(formatMetric(row.upload_mbps, 'Mbps')) + '</td>',
-                        '<td>' + escapeHtml(row.door_status || '-') + '</td>',
-                        '<td>' + escapeHtml(row.online_since || '-') + '</td>',
-                        '<td>' + commandButtons + '</td>',
-                    '</tr>'
-                ].join('');
+                // Cell contents in the same order as the table header columns.
+                const cells = [
+                    escapeHtml(indexLabel || '-'),
+                    escapeHtml(row.location || '-'),
+                    escapeHtml(row.store || '-'),
+                    escapeHtml(row.client_id || '-'),
+                    renderStatusBadge(row.pi_status),
+                    renderAppStatusCell(row),
+                    escapeHtml(row.network_status || '-'),
+                    escapeHtml(formatMetric(row.cpu_temp, 'C')),
+                    escapeHtml(formatMetric(row.temperature, 'C')),
+                    escapeHtml(formatMetric(row.download_mbps, 'Mbps')),
+                    escapeHtml(formatMetric(row.upload_mbps, 'Mbps')),
+                    escapeHtml(row.door_status || '-'),
+                    escapeHtml(row.online_since || '-'),
+                    commandButtons
+                ];
+                const lastCellIndex = cells.length - 1;
+
+                // Each <td> gets data-label = its column's header text (e.g. "CPU Temp").
+                // Laptops ignore it; on phones the CSS shows it in front of the value,
+                // because the header row is hidden in the phone card layout.
+                // The last cell (Device Commands) gets an extra class so its buttons
+                // can sit under the label on phones.
+                return '<tr data-location-slug="' + escapeHtml(row.location_slug || '') + '">'
+                    + cells.map(function (cellHtml, index) {
+                        const cellClass = index === lastCellIndex ? ' class="tech-admin-commands-cell"' : '';
+
+                        return '<td data-label="' + escapeHtmlAttribute(columnLabels[index] || '') + '"' + cellClass + '>' + cellHtml + '</td>';
+                    }).join('')
+                    + '</tr>';
             }
 
             // The dropdown value, or 'all' for anything unexpected.
@@ -477,7 +650,24 @@ Internet strength: checked every 5 minutes'])
                     return;
                 }
 
-                $('#tech-admin-last-updated').text('Last update: ' + isoValue);
+                // The server sends a machine timestamp like "2026-12-02T10:00:00+01:00".
+                // Show it as a normal date and time instead, e.g. "2 Dec 2026, 10:00:00",
+                // in the viewer's own language and time zone (the timestamp carries
+                // its UTC offset, so the moment shown is always correct).
+                // If the browser cannot read the value, fall back to the raw text.
+                const updatedAt = new Date(isoValue);
+                const readableValue = isNaN(updatedAt.getTime())
+                    ? isoValue
+                    : updatedAt.toLocaleString(undefined, {
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit'
+                    });
+
+                $('#tech-admin-last-updated').text('Last update: ' + readableValue);
             }
 
             // Create a temporary Bootstrap toast for every command state. Both
