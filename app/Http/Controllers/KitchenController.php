@@ -23,7 +23,7 @@ class KitchenController extends Controller
     public function display($uuid = null)
     {
         $title = "";
-        $dates = $arrTotalOrders = $arrTotalOrdersLocation = $arrTotalDeliveryOrders = [];
+        $dates = $arrTotalOrders = $arrTotalOrdersLocation = [];
         $nLocations = 0;
         $strLocations = "";
 
@@ -183,60 +183,8 @@ class KitchenController extends Controller
             }
         }
 
-        if(!empty($uuid) && $uuid == 'ADMIN'){
-            //Home Delivery Total Orders
-            $deliveryDates = $arrTotalDeliveryOrders = [];
-            $deliveryLocations = Locations::where('name', 'Delivery')->get();
-
-            // Generate dates for the next 7 days starting from today
-            for ($i = 0; $i < 7; $i++) {
-                $date = date('Y-m-d', strtotime("+$i day"));
-                $day_name = date('l', strtotime($date)); // Get the actual day name (e.g., Monday)
-                $deliveryDates[$date] = $day_name;
-                $arrTotalDeliveryOrders[$date]['total_orders'] = [];
-                $arrTotalDeliveryOrders[$date]['total_orders_count'] = 0;
-            }
-
-            // Batch fetch delivery orders data to avoid N+1 queries
-            if (! $deliveryLocations->isEmpty()) {
-                $deliveryLocationNames = $deliveryLocations->pluck('name')->toArray();
-                $batchedDeliveryOrders = $this->getBatchOrders($deliveryLocationNames, $deliveryDates);
-
-                foreach ($deliveryLocations as $arrLocation) {
-                    if ($arrLocation && ! empty($arrLocation->name)) {
-                        $location_name = $arrLocation->name;
-
-                        foreach ($deliveryDates as $date => $day_name) {
-                            $locationOrders = $batchedDeliveryOrders->get($location_name, collect());
-                            $dateOrders = $locationOrders->get($date, collect());
-
-                            foreach ($dateOrders as $arrOrder) {
-                                if ($arrOrder && ! empty($arrOrder['line_items'])) {
-                                    $arrLineItems = json_decode($arrOrder['line_items'], true);
-
-                                    foreach ($arrLineItems as $arrLineItem) {
-                                        $product_name = $arrLineItem['name'];
-                                        $quantity = $arrLineItem['quantity'];
-
-                                        // Initialize product data if not already set - //preorder orders
-                                        if (! isset($arrTotalDeliveryOrders[$date]['total_orders'][$product_name])) {
-                                            $arrTotalDeliveryOrders[$date]['total_orders'][$product_name] = 0;
-                                        }
-                                        // Accumulate quantity
-                                        $arrTotalDeliveryOrders[$date]['total_orders'][$product_name] += $quantity;
-                                        $arrTotalDeliveryOrders[$date]['total_orders_count'] += $quantity;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-        }
-
         // Pass both arrData and dates to the view
-        return view('kitchen', ['arrData' => $arrData, 'dates' => $dates, 'arrTotalOrders' => $arrTotalOrders, 'arrTotalDeliveryOrders' => $arrTotalDeliveryOrders, 'arrTotalOrdersLocation' => $arrTotalOrdersLocation, 'title' => $title, 'nLocations' => $nLocations, 'strLocations' => $strLocations]);
+        return view('kitchen', ['arrData' => $arrData, 'dates' => $dates, 'arrTotalOrders' => $arrTotalOrders, 'arrTotalOrdersLocation' => $arrTotalOrdersLocation, 'title' => $title, 'nLocations' => $nLocations, 'strLocations' => $strLocations]);
     }
 
 
