@@ -207,14 +207,35 @@
             // Initialize DataTable without adding data initially - only with headers
             window.table = jQuery('.js-dataTable-full').DataTable({
                 pageLength: 10,
-                lengthMenu: [[5, 10, 20], [5, 10, 20]],
+                // "All" (-1) shows every location on one page. All rows are already
+                // loaded in the browser by LoadList(), so this costs no extra request.
+                lengthMenu: [[5, 10, 20, -1], [5, 10, 20, 'All']],
                 order:[[0, 'asc']], // Changed from 'desc' to 'asc' for better default sorting
                 columnDefs: [
                     { orderable: true, targets: 0 }, // Make location column sortable
-                    { orderable: true, targets: 1 }  // Make date column sortable
+                    { orderable: true, targets: 1 }, // Make date column sortable
+                    {
+                        // Revenue column: the cell shows German money text like "€ 1.234,56".
+                        // DataTables would read that as 1.23456 (it drops the comma), so big
+                        // revenues sorted below small ones. For sorting only, turn the text
+                        // into a real number (1234.56); the display text stays unchanged.
+                        // Sorting runs over ALL rows, not just the visible page.
+                        targets: 3,
+                        render: function(data, type) {
+                            if (type === 'sort' || type === 'type') {
+                                // Keep only digits, comma and minus ("€ 1.234,56" -> "1234,56"),
+                                // then make the comma a decimal point -> 1234.56
+                                return parseFloat(String(data).replace(/[^\d,-]/g, '').replace(',', '.')) || 0;
+                            }
+                            return data;
+                        }
+                    }
                 ],
                 autoWidth: false,
-                dom: 'frtip', // Remove buttons container since we're using external button
+                // 'l' = the "Show entries" page-size menu (5/10/20/All), needed so the user can
+                // pick "All" and see every location in one sorted list. No 'B' = no buttons
+                // container, since we're using an external Export PDF button.
+                dom: 'lfrtip',
                 drawCallback: function(settings) {
                     // Re-add detail rows after each draw operation (pagination, sorting, etc.)
                     addDetailRows();
