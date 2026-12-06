@@ -625,7 +625,15 @@
     		
         });
 
+        // Counts LoadList() calls. Each filter change starts a new request, and a slow
+        // older one (e.g. ADMIN = all locations) can finish AFTER a newer, faster one.
+        // Only the newest request may fill the table, so the rows always match the
+        // filters currently selected.
+        var nLoadListRequestId = 0;
+
         function LoadList(){
+            // Remember which request this is; a later LoadList() call makes it outdated
+            var nThisRequestId = ++nLoadListRequestId;
         	$.ajax({
             	url:"{{ route('getLocationsRevenueList') }}",
             	type:"GET",
@@ -641,6 +649,11 @@
             	cache:false,
             	dataType:"html",
             	success:function(data){
+                    // Outdated answer (the filters changed since it was sent): ignore it
+                    if (nThisRequestId !== nLoadListRequestId) {
+                        return;
+                    }
+
                     // Clear the existing table data
                     table.clear();
                     
@@ -652,6 +665,11 @@
                     updateGrandTotals();
                 },
                 error: function (request, status, error) {
+                    // An outdated request failing must not wipe the newer request's rows
+                    if (nThisRequestId !== nLoadListRequestId) {
+                        return;
+                    }
+
                     table.clear();
                     console.log('error fetching Locations Revenue Data');
                 }
