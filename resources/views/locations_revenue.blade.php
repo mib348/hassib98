@@ -103,6 +103,16 @@
                 @include('partials.admin_help_tooltip', ['text' => 'Limit the revenue table to locations and rows related to snacks and drinks activity only.'])
             </label>
         </div>
+        {{-- Unchecked by default = compact table: one row per location for a fast
+             profitability comparison. Ticking it shows the order-number lists
+             (No Status, Cancelled, Refunded, Preorders...) under every location. --}}
+        <div class="col-12 col-md-6 col-lg-3">
+            <input class="form-check-input" type="checkbox" value="Y" id="chkShowOrderDetails" name="chkShowOrderDetails">
+            <label class="form-check-label admin-help-label" for="chkShowOrderDetails">
+                Show order details
+                @include('partials.admin_help_tooltip', ['text' => 'Show the order-number lists (no status, cancelled, refunded, preorders, immediate inventory) under every location. Leave it off for a compact one-row-per-location overview.'])
+            </label>
+        </div>
     </div>
     <br>
     <div class="row">
@@ -305,6 +315,11 @@
             $(document).on('change', '#chkFilterSnacksAndDrinks', function(e){
                 LoadList();
             });
+            // Show/hide the order-detail rows. The data is already in the table,
+            // so just redraw the detail rows - no new request to the server.
+            $(document).on('change', '#chkShowOrderDetails', function(e){
+                addDetailRows();
+            });
 
             $(document).on('click', '#save_btn', function(e){
                 $.ajax({
@@ -497,8 +512,9 @@
                     });
                     printContent += '</tr>';
 
-                    // Add detail row if data exists
-                    if (dataCell.length > 0) {
+                    // Add detail row if data exists and "Show order details" is ticked,
+                    // so the PDF matches what the table shows on screen
+                    if (dataCell.length > 0 && $('#chkShowOrderDetails').is(':checked')) {
                         var location = dataCell.data('location');
                         var startDate = dataCell.data('start-date');
                         var endDate = dataCell.data('end-date');
@@ -645,6 +661,12 @@
         function addDetailRows() {
             // Remove any existing detail rows first
             $('#locations_revenue_form tbody tr.detail-row').remove();
+
+            // "Show order details" unchecked = compact table (one row per location),
+            // so stop here and don't add the order lists back.
+            if (!$('#chkShowOrderDetails').is(':checked')) {
+                return;
+            }
 
             // For each main row, add a detail row after it
             // Data attributes are now stored in the immediate-inventory-items-sold-data cell
