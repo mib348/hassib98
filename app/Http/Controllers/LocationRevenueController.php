@@ -182,6 +182,10 @@ class LocationRevenueController extends Controller
             $nTotalPreorders = 0;
             $nTotalImmediateInventory = 0;
             $nTotalImmediateInventoryItemsSold = 0;
+            // Part of the immediate inventory items sold above that were yesterday's
+            // leftovers (line property yesterday_item = Y). Today's fresh items sold =
+            // Items Sold Immediate Inventory - this number.
+            $nTotalImmediateInventoryYesterdayItemsSold = 0;
             $arr_no_status = [];
             $arr_cancelled = [];
             $arr_refunded = [];
@@ -289,6 +293,13 @@ class LocationRevenueController extends Controller
                                 if ($this->lineItemPropertyValue($arrLineItem, 'immediate_inventory') === 'Y') {
                                     $nTotalImmediateInventoryItemsSold += (int) $arrLineItem['quantity'];
                                     $arr_immediate_inventory_items_sold[$order->order_id] = $order->number;
+
+                                    // Same rule as OrdersController: yesterday_item = Y means the
+                                    // customer bought one of yesterday's leftover items, so it is
+                                    // also counted in the "Yesterday" column (a part of the total above).
+                                    if ($this->lineItemPropertyValue($arrLineItem, 'yesterday_item') === 'Y') {
+                                        $nTotalImmediateInventoryYesterdayItemsSold += (int) $arrLineItem['quantity'];
+                                    }
                                 }
                                 else {
                                     // Keep the existing preorder fallback for nondeposit items
@@ -344,8 +355,10 @@ class LocationRevenueController extends Controller
             // $html .= "<td class='items-created-data text-end' data-location='" . $arrLocation->name . "' data-start-date='" . $startDatePresentable . "' data-end-date='" . $endDatePresentable . "' data-store='" . $strFilterStore . "' data-total-orders='" . count($orders) . "' data-no-status-orders='" . addslashes(implode(', ', $arr_no_status)) . "' data-cancelled-orders='" . addslashes(implode(', ', $arr_cancelled)) . "' data-refunded-orders='" . addslashes(implode(', ', $arr_refunded)) . "'>" . $nTotalItemsCreated . "</td>";
             $html .= "<td class='preorders-data text-end' data-preorders='" . addslashes(implode(', ', $arr_preorders)) . "'>" . $nTotalPreorders . "</td>";
             $html .= "<td class='immediate-inventory-data text-end'>" . $nTotalImmediateInventory . "</td>";
-            // Last cell holds all data attributes needed for detail rows display
+            // This cell holds all data attributes needed for detail rows display
             $html .= "<td class='immediate-inventory-items-sold-data text-end' data-location='" . $arrLocation->name . "' data-start-date='" . $startDatePresentable . "' data-end-date='" . $endDatePresentable . "' data-store='" . $strFilterStore . "' data-total-orders='" . $nTotalOrders . "' data-no-status-orders='" . addslashes(implode(', ', $arr_no_status)) . "' data-cancelled-orders='" . addslashes(implode(', ', $arr_cancelled)) . "' data-refunded-orders='" . addslashes(implode(', ', $arr_refunded)) . "' data-preorders='" . addslashes(implode(', ', $arr_preorders)) . "' data-immediate-inventory='" . $nTotalImmediateInventory . "' data-immediate-inventory-items-sold='" . addslashes(implode(', ', $arr_immediate_inventory_items_sold)) . "'>" . $nTotalImmediateInventoryItemsSold . "</td>";
+            // Last column: how many of the immediate inventory items sold were yesterday's leftovers
+            $html .= "<td class='immediate-inventory-yesterday-items-sold-data text-end'>" . $nTotalImmediateInventoryYesterdayItemsSold . "</td>";
             $html .= "</tr>";
             // }
         }

@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daterangepicker@3.1.0/daterangepicker.css" />
 <link rel="stylesheet" type="text/css" href="https://cdn.datatables.net/buttons/2.4.2/css/buttons.dataTables.min.css" />
 <style>
-    /* Right align numeric columns in the table (columns 4-10) */
+    /* Right align numeric columns in the table (columns 4-11) */
     .js-dataTable-full th:nth-child(4),
     .js-dataTable-full th:nth-child(5),
     .js-dataTable-full th:nth-child(6),
@@ -12,13 +12,15 @@
     .js-dataTable-full th:nth-child(8),
     .js-dataTable-full th:nth-child(9),
     .js-dataTable-full th:nth-child(10),
+    .js-dataTable-full th:nth-child(11),
     .js-dataTable-full td:nth-child(4),
     .js-dataTable-full td:nth-child(5),
     .js-dataTable-full td:nth-child(6),
     .js-dataTable-full td:nth-child(7),
     .js-dataTable-full td:nth-child(8),
     .js-dataTable-full td:nth-child(9),
-    .js-dataTable-full td:nth-child(10) {
+    .js-dataTable-full td:nth-child(10),
+    .js-dataTable-full td:nth-child(11) {
         text-align: right !important;
     }
 
@@ -143,6 +145,8 @@
                             <th>Items Sold Preorders</th>
                             <th>Items Created Immediate Inventory</th>
                             <th>Items Sold Immediate Inventory</th>
+                            {{-- Part of "Items Sold Immediate Inventory" that were yesterday's leftovers (yesterday_item = Y) --}}
+                            <th>Items Sold Immediate Inventory Yesterday</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -160,9 +164,11 @@
                             <th style="background-color: #f2f2f2; border-top: 2px solid #dee2e6;">Items Sold Preorders</th>
                             <th style="background-color: #f2f2f2; border-top: 2px solid #dee2e6;">Items Created Immediate Inventory</th>
                             <th style="background-color: #f2f2f2; border-top: 2px solid #dee2e6;">Items Sold Immediate Inventory</th>
+                            <th style="background-color: #f2f2f2; border-top: 2px solid #dee2e6;">Items Sold Immediate Inventory Yesterday</th>
                         </tr>
                         <tr id="grand-total-row" style="display: none;">
                             <th colspan="3" style="text-align: right; font-weight: bold; background-color: #f8f9f9; border-top: 2px solid #dee2e6;">Grand Total</th>
+                            <th style="text-align: right; font-weight: bold; background-color: #f8f9f9; border-top: 2px solid #dee2e6;"></th>
                             <th style="text-align: right; font-weight: bold; background-color: #f8f9f9; border-top: 2px solid #dee2e6;"></th>
                             <th style="text-align: right; font-weight: bold; background-color: #f8f9f9; border-top: 2px solid #dee2e6;"></th>
                             <th style="text-align: right; font-weight: bold; background-color: #f8f9f9; border-top: 2px solid #dee2e6;"></th>
@@ -394,6 +400,7 @@
                 var totalItemsSold = 0;
                 var totalImmediateInventory = 0;
                 var totalImmediateInventoryItemsSold = 0;
+                var totalImmediateInventoryYesterdayItemsSold = 0;
                 var totalOrders = 0;
 
                 if (showFooter) {
@@ -424,6 +431,9 @@
 
                         // Get immediate inventory items sold
                         totalImmediateInventoryItemsSold += parseInt($row.find('.immediate-inventory-items-sold-data').text()) || 0;
+
+                        // Get immediate inventory items sold that were yesterday's leftovers
+                        totalImmediateInventoryYesterdayItemsSold += parseInt($row.find('.immediate-inventory-yesterday-items-sold-data').text()) || 0;
 
                         // Get total orders from data attribute
                         totalOrders += parseInt($row.find('.immediate-inventory-items-sold-data').data('total-orders')) || 0;
@@ -483,6 +493,7 @@
                 printContent += '<th class="text-right">Items Sold Preorders</th>';
                 printContent += '<th class="text-right">Items Created Immediate Inventory</th>';
                 printContent += '<th class="text-right">Items Sold Immediate Inventory</th>';
+                printContent += '<th class="text-right">Items Sold Immediate Inventory Yesterday</th>';
                 printContent += '</tr></thead>';
                 
                 // Add table body
@@ -503,8 +514,8 @@
                         if (index === 1) {
                             cellClass = 'text-center';
                         }
-                        // Right-align numeric columns (indices 3-9 for all 10 columns)
-                        else if (index >= 3 && index <= 9) {
+                        // Right-align numeric columns (indices 3-10 for all 11 columns)
+                        else if (index >= 3 && index <= 10) {
                             cellClass = 'text-right';
                         }
 
@@ -528,7 +539,7 @@
                         var immediateInventoryItemsSold = dataCell.data('immediate-inventory-items-sold');
 
                         printContent += '<tr class="detail-row">';
-                        printContent += '<td colspan="10" style="background-color: #f9f9f9; padding: 15px; border-top: 0;">';
+                        printContent += '<td colspan="11" style="background-color: #f9f9f9; padding: 15px; border-top: 0;">';
                         printContent += '<div><strong>Total Orders:</strong> ' + totalOrders + '</div>';
                         printContent += '<div><strong>Orders (No Status):</strong> ' + noStatusOrders + '</div>';
                         printContent += '<div><strong>Orders (Cancelled):</strong> ' + cancelledOrders + '</div>';
@@ -575,6 +586,7 @@
                     printContent += '<td class="text-right" style="border-top: 2px solid #dee2e6; background-color: #f2f2f2;">Items Sold Preorders</td>';
                     printContent += '<td class="text-right" style="border-top: 2px solid #dee2e6; background-color: #f2f2f2;">Items Created Immediate Inventory</td>';
                     printContent += '<td class="text-right" style="border-top: 2px solid #dee2e6; background-color: #f2f2f2;">Items Sold Immediate Inventory</td>';
+                    printContent += '<td class="text-right" style="border-top: 2px solid #dee2e6; background-color: #f2f2f2;">Items Sold Immediate Inventory Yesterday</td>';
                     printContent += '</tr>';
                 }
 
@@ -589,6 +601,7 @@
                     printContent += '<td class="text-right">' + totalItemsSold.toLocaleString('de-DE') + '</td>';
                     printContent += '<td class="text-right">' + totalImmediateInventory.toLocaleString('de-DE') + '</td>';
                     printContent += '<td class="text-right">' + totalImmediateInventoryItemsSold.toLocaleString('de-DE') + '</td>';
+                    printContent += '<td class="text-right">' + totalImmediateInventoryYesterdayItemsSold.toLocaleString('de-DE') + '</td>';
                     printContent += '</tr>';
                 }
 
@@ -705,7 +718,7 @@
                     var immediateInventoryItemsSold = dataCell.data('immediate-inventory-items-sold');
 
                     var detailHtml = '<tr class="detail-row">' +
-                        '<td colspan="10" style="background-color: #f9f9f9; padding: 15px; border-top: 0;">' +
+                        '<td colspan="11" style="background-color: #f9f9f9; padding: 15px; border-top: 0;">' +
                         '<div><strong>Total Orders:</strong> ' + totalOrders + '</div>' +
                         '<div><strong>Orders (No Status):</strong> ' + noStatusOrders + '</div>' +
                         '<div><strong>Orders (Cancelled):</strong> ' + cancelledOrders + '</div>' +
@@ -775,6 +788,7 @@
             var totalItemsSold = 0;
             var totalImmediateInventory = 0;
             var totalImmediateInventoryItemsSold = 0;
+            var totalImmediateInventoryYesterdayItemsSold = 0;
             var totalOrders = 0;
 
             // Loop through ALL rows in the DataTable, not just visible ones
@@ -803,6 +817,9 @@
                 // Get immediate inventory items sold
                 totalImmediateInventoryItemsSold += parseInt($row.find('.immediate-inventory-items-sold-data').text()) || 0;
 
+                // Get immediate inventory items sold that were yesterday's leftovers
+                totalImmediateInventoryYesterdayItemsSold += parseInt($row.find('.immediate-inventory-yesterday-items-sold-data').text()) || 0;
+
                 // Get total orders from data attribute
                 totalOrders += parseInt($row.find('.immediate-inventory-items-sold-data').data('total-orders')) || 0;
             });
@@ -815,6 +832,7 @@
             $footerRow.find('th').eq(5).html(totalItemsSold.toLocaleString('de-DE'));
             $footerRow.find('th').eq(6).html(totalImmediateInventory.toLocaleString('de-DE'));
             $footerRow.find('th').eq(7).html(totalImmediateInventoryItemsSold.toLocaleString('de-DE'));
+            $footerRow.find('th').eq(8).html(totalImmediateInventoryYesterdayItemsSold.toLocaleString('de-DE'));
 
             $footerRow.show();
             $headerRow.show();
