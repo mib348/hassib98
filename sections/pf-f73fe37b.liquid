@@ -67,6 +67,27 @@ If you plan to remove PageFly, please see the guide in our help center first: ht
     text-transform: lowercase;
   }
 
+  /*
+    Info box from the Sushi Catering admin app (Locations page -> "Bestellen Page Info Box").
+    populateStationDropdown() fills it from getLocationsList's "info_box" and keeps it hidden
+    (hidden attribute) while the admin has it switched off. No display rule here on purpose,
+    so the hidden attribute always wins. pre-line keeps the admin's line breaks.
+  */
+  .__pf.__pf_O7hLjcWL .bestellen-info-box {
+    background: rgba(189, 158, 127, 0.14);
+    border: 1px solid var(--bestellen-panel-border);
+    border-left: 4px solid var(--bestellen-accent);
+    border-radius: 6px;
+    color: var(--bestellen-copy);
+    font-size: 16px;
+    line-height: 1.45;
+    margin-bottom: 1.25rem;
+    overflow-wrap: anywhere;
+    padding: 0.85rem 1rem;
+    text-align: left;
+    white-space: pre-line;
+  }
+
   .__pf.__pf_O7hLjcWL .bestellen-control-row {
     flex-direction: column !important;
     flex-wrap: nowrap;
@@ -280,6 +301,15 @@ If you plan to remove PageFly, please see the guide in our help center first: ht
                         <div class="card-body text-center">
                           <h3 data-pf-type="Heading2" class="sc-cyRdfs qmQNK pf-9_ pf-heading-1-h3 card-title">wo willst du bestellen?</h3>
 
+                          {% comment %}
+                            Info box: a message the admin writes in the Sushi Catering admin app
+                            (Locations page -> "Bestellen Page Info Box"), e.g. delays or no immediate
+                            inventory today. Sits under the heading and above the location dropdown.
+                            Starts hidden; populateStationDropdown() shows it only when the admin
+                            switched it on (getLocationsList returns a non-empty "info_box").
+                          {% endcomment %}
+                          <div id="bestellen_info_box" class="bestellen-info-box" role="status" aria-live="polite" hidden></div>
+
                           <div data-pf-type="Custom.HTML" class="sc-gRtvfn YJaia pf-13_">
                             <div class="location_portion bestellen-control-row d-flex flex-column align-items-stretch">
                               <div class="dropdown bestellen-station-dropdown">
@@ -325,6 +355,16 @@ If you plan to remove PageFly, please see the guide in our help center first: ht
       cache: true,
       dataType: "json",
       success: function (data) {
+        // Info box from the admin app (Locations page). data.info_box is the message when the admin
+        // switched the box on, or null when it is off -> then the box stays hidden.
+        // .text() inserts it as plain text (never as HTML); the CSS keeps the admin's line breaks.
+        const infoBox = $('#bestellen_info_box');
+        if (data.info_box) {
+          infoBox.text(data.info_box).prop('hidden', false);
+        } else {
+          infoBox.text('').prop('hidden', true);
+        }
+
         const dropdownMenu = $('#stationDropdown').next('.dropdown-menu');
         dropdownMenu.empty();
 
