@@ -11,7 +11,10 @@
   "sections": {
     "pf-9d217373": {
       "type": "pf-9d217373",
-      "settings": {}
+      "settings": {
+        "pf_b40fb85a_value": "Sushi-Catering<br>Hassibulla Janebdar<br>Rummelsburger Str. 47,<br>22147 Hamburg<br><br>In&nbsp;dringenden Fällen anrufen unter&nbsp;+49 160 9269 1823.<br><br>Kundensupport:&nbsp;<a href=\"/pages/kontakt\" target=\"_self\">Kundensupport</a><br><br>Email (kein Kundensupport): info(at)sushi.catering<br><br>USt-IdNr.: DE453414049<br><br>",
+        "pf_82293ee3_value": "Impressum"
+      }
     }
   },
   "order": [

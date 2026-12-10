@@ -160,6 +160,11 @@
         "type": "shopify://apps/consentmo-gdpr/blocks/gdpr_cookie_consent/4fbe573f-a377-4fea-9801-3ee0858cae41",
         "disabled": false,
         "settings": {}
+      },
+      "7430214966741109568": {
+        "type": "shopify://apps/fab-marquee-scrolling-text/blocks/app-embed/c13fc727-3c6a-4e50-b847-b6af5ec54bbe",
+        "disabled": false,
+        "settings": {}
       }
     },
     "color_schemes": {
