@@ -68,6 +68,10 @@
         width: 100%;
         max-width: 100%;
         height: auto;
+        /* Inherit the container's max-height (60vh, 50/55vh on phones) so the WHOLE
+           camera frame stays visible instead of the bottom being clipped off. The
+           picture is scaled down to fit, which is exactly what gets captured. */
+        max-height: inherit;
         margin: 0 auto;
         display: block;
         object-fit: contain;
@@ -76,9 +80,39 @@
         width: 100%;
         max-width: 100%;
         height: auto;
+        /* Same as the live preview: keep the entire captured still inside the box. */
+        max-height: inherit;
         margin: 0 auto;
         display: none;
         object-fit: contain;
+    }
+    /* On-screen camera guide: a bright border + 3x3 grid laid over the live preview so
+       drivers frame every fridge photo the same way. It is screen-only (never baked into
+       the saved image) and purely visual, so pointer-events are off. JS positions it over
+       the real picture area; these rules give it its look. */
+    #camera-guide {
+        position: absolute;        /* placed relative to #camera-container */
+        display: none;             /* hidden until JS lays it over the live video */
+        pointer-events: none;      /* never blocks the capture/upload buttons */
+        z-index: 5;                /* above the video, below the controls (z-index 100) */
+        border: 3px solid #ffc107; /* bright amber frame = the area to fill with boxes */
+        /* A huge spread shadow paints everything OUTSIDE the guide a dim grey. The
+           container's overflow:hidden clips this 9999px shadow to the visible box. */
+        box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.35);
+        /* Two linear-gradients draw the rule-of-thirds lines with no child elements:
+           the first makes the two vertical lines, the second the two horizontal lines,
+           each a thin amber stripe at 1/3 and 2/3 of the guide. */
+        background-image:
+            linear-gradient(to right,
+                transparent calc(33.333% - 1px), rgba(255, 193, 7, 0.6) calc(33.333% - 1px),
+                rgba(255, 193, 7, 0.6) calc(33.333% + 1px), transparent calc(33.333% + 1px),
+                transparent calc(66.666% - 1px), rgba(255, 193, 7, 0.6) calc(66.666% - 1px),
+                rgba(255, 193, 7, 0.6) calc(66.666% + 1px), transparent calc(66.666% + 1px)),
+            linear-gradient(to bottom,
+                transparent calc(33.333% - 1px), rgba(255, 193, 7, 0.6) calc(33.333% - 1px),
+                rgba(255, 193, 7, 0.6) calc(33.333% + 1px), transparent calc(33.333% + 1px),
+                transparent calc(66.666% - 1px), rgba(255, 193, 7, 0.6) calc(66.666% - 1px),
+                rgba(255, 193, 7, 0.6) calc(66.666% + 1px), transparent calc(66.666% + 1px));
     }
     .camera-controls {
         margin-top: 15px;
@@ -161,6 +195,37 @@
     .modal-dialog-camera {
         max-width: 800px;
     }
+    @if(!empty($isAdminView))
+    /* ADMIN only: the AI badge sits on top of the fulfillment photo, in its top-left corner.
+       .driver-photo-frame is a box that hugs the photo (position: relative), and the badge
+       wrapper is pinned inside it (position: absolute), so the badge always overlays the image
+       whatever its size. Left out of driver pages, which never show AI badges. */
+    .driver-photo-frame {
+        position: relative;
+        display: inline-block;
+        max-width: 100%;
+    }
+    .driver-ai-badge-wrap {
+        position: absolute;
+        top: 0.5rem;
+        left: 0.5rem;
+        z-index: 2;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.25rem;
+    }
+    /* A soft shadow keeps the badge readable on bright or busy photos. */
+    .driver-ai-badge-wrap .badge {
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    }
+    /* Clicking the photo opens the same AI details window as clicking its badge, so show a
+       hand cursor on the photo. :has(.driver-ai-badge) limits this to photos that really carry
+       an AI badge: an old, never-scanned photo has no badge, does nothing on click, and keeps
+       the normal arrow cursor. */
+    .driver-photo-frame:has(.driver-ai-badge) .fulfillment-thumbnail {
+        cursor: pointer;
+    }
+    @endif
     /* Fulfillment image thumbnail size for desktop */
     @media (min-width: 768px) {
         .fulfillment-thumbnail {
@@ -291,10 +356,23 @@
     </div>
     @endif
 
+    {{-- "Search location" box: ADMIN drivers page only (never on a store's own drivers page).
+         It hides every location card (data-admin-location-search-item) whose name does not
+         contain the typed text, and hides a whole store section (data-admin-location-search-group)
+         when none of its locations are left. --}}
+    @if(!empty($isAdminView))
+    <div class="row">
+        @include('partials.admin_location_search', ['class' => 'col-12 col-md-6 col-lg-4'])
+    </div>
+    @endif
+
     {{-- Check if this is ADMIN view with store grouping --}}
     @if(isset($isAdminView) && $isAdminView && !empty($storesData))
         {{-- Loop through each store and display its locations grouped together --}}
         @foreach($storesData as $storeIndex => $storeGroup)
+            {{-- One wrapper per store (its heading + its accordion) so the ADMIN location search
+                 can hide the whole store section when none of its locations match. --}}
+            <div data-admin-location-search-group>
             <div class="row mt-4">
                 <div class="col-12">
                     {{-- Store heading with distinctive styling --}}
@@ -321,7 +399,8 @@
                                 $uniqueIndex = $storeIndex . '-' . $loop->index;
                             @endphp
 
-                            <div class="accordion-item">
+                            {{-- data-location-name lets the ADMIN location search show/hide this card. --}}
+                            <div class="accordion-item" data-admin-location-search-item data-location-name="{{ $location }}">
                                 <div class="accordion-header" id="heading{{ $uniqueIndex }}">
                                     <h5 class="mb-0 ">
                                         @php
@@ -454,7 +533,21 @@
                                             @if(isset($arrProducts['is_fulfilled']) && $arrProducts['is_fulfilled'] && isset($arrProducts['fulfillment_image']))
                                             <div class="col-12 col-sm-6 col-lg-3">
                                                 <h6>FULFILLMENT ATTACHED PHOTO</h6>
-                                                <img data-driver-image-src="{{ $arrProducts['fulfillment_image'] }}" loading="lazy" decoding="async" class="img-fluid img-thumbnail fulfillment-thumbnail" alt="FULFILLMENT ATTACHED PHOTO">
+                                                {{-- The frame hugs the photo so the AI badge can sit on its top-left corner. --}}
+                                                <div class="driver-photo-frame">
+                                                    <img data-driver-image-src="{{ $arrProducts['fulfillment_image'] }}" loading="lazy" decoding="async" class="img-fluid img-thumbnail fulfillment-thumbnail" alt="FULFILLMENT ATTACHED PHOTO">
+                                                    {{-- AI fridge-check badge. The controller only fills fulfillment_ai on the ADMIN
+                                                         page (driver pages keep it null), so this block never renders for drivers.
+                                                         The badge markup lives in ONE partial, reused by the live-status poller and
+                                                         the upload response, so every copy of the badge looks exactly the same. --}}
+                                                    @if(!empty($arrProducts['fulfillment_ai']))
+                                                        @include('partials.driver_ai_badge', [
+                                                            'ai' => $arrProducts['fulfillment_ai'],
+                                                            'fulfillmentId' => $arrProducts['fulfillment_ai']['id'],
+                                                            'imageUrl' => $arrProducts['fulfillment_image'],
+                                                        ])
+                                                    @endif
+                                                </div>
                                             </div>
                                             @endif
 
@@ -472,6 +565,7 @@
                     </div>
                 </div>
             </div>
+            </div>
         @endforeach
     @else
         {{-- Original flat accordion view for non-ADMIN or when store grouping is not available --}}
@@ -479,7 +573,10 @@
             <div class="col-12">
                 <div id="accordion" class="accordion">
                     @foreach($arrData as $location => $arrProducts)
-                        <div class="accordion-item">
+                        {{-- The ADMIN page falls back to this flat list when no store grouping is
+                             available, so the card carries the search markers here too (harmless on
+                             store pages, which have no search box). --}}
+                        <div class="accordion-item" data-admin-location-search-item data-location-name="{{ $location }}">
                             <div class="accordion-header" id="heading{{ $loop->index }}">
                                 <h5 class="mb-0 ">
                                     @php
@@ -644,6 +741,9 @@
             <div class="modal-body">
                 <div id="camera-container">
                     <video id="camera-preview" autoplay playsinline></video>
+                    {{-- Yellow framing guide (border + 3x3 grid) laid over the live video by JS.
+                         Purely visual and decorative, so hidden from assistive tech. --}}
+                    <div id="camera-guide" aria-hidden="true"></div>
                     <img id="captured-image" alt="Captured Image">
                     <div class="camera-overlay">
                         <i class="fa-solid fa-camera"></i>
@@ -674,6 +774,57 @@
         </div>
     </div>
 </div>
+
+{{-- AI fridge-check details modal. Only the ADMIN drivers page renders this (the badges that
+     open it exist only there). It shows the photo with detection boxes drawn on a canvas, the
+     food-box count with a per-label breakdown, an info-only sauce/chopstick/packet table, and a
+     model/time footer. Opened by clicking a .driver-ai-badge. Every value from the scan is put
+     in with .text() in JS (never .html()), so detection/product strings can never inject markup. --}}
+@if(!empty($isAdminView))
+<div class="modal fade" id="driverAiModal" tabindex="-1" aria-labelledby="driverAiModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="driverAiModalLabel">AI fridge check</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                {{-- The original fulfillment photo, shown as-is (no boxes or labels drawn on it).
+                     The w-100 class scales it to fit the modal. --}}
+                <img id="driver-ai-photo" class="w-100 border mb-3" alt="Fulfillment photo">
+                {{-- One-line human summary (the box count, or the pending/failed message). --}}
+                <div id="driver-ai-summary" class="mb-3"></div>
+
+                {{-- Kraft bowls: the headline count, then one row per readable bowl label. These
+                     are the kraft bowls found inside the guide; bowls whose label could not be
+                     read are grouped as "Label not readable". The Kaggle GPU counter does not read
+                     sticker labels at all, so when NO inside-guide bowl carries a product/label the
+                     whole per-label table below is hidden by JS (every row would just say "Label not
+                     readable"); it is shown only when at least one label was actually read. The
+                     client only uses the AI for kraft bowls, so no other items are shown. Filled in by JS. --}}
+                <h6>Kraft bowls <small class="text-muted">(inside the border)</small></h6>
+                <p class="mb-2"><span class="fs-5 fw-bold" id="driver-ai-box-total"></span> bowls</p>
+                <div class="table-responsive" id="driver-ai-label-table">
+                    <table class="table table-sm table-bordered mb-0">
+                        <thead>
+                            <tr>
+                                <th>Bowl label</th>
+                                <th class="text-end">Bowls</th>
+                            </tr>
+                        </thead>
+                        <tbody id="driver-ai-boxes"></tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="modal-footer">
+                {{-- Model name/version, scan duration and the time it finished. --}}
+                <small class="text-muted me-auto" id="driver-ai-model-info"></small>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
+            </div>
+        </div>
+    </div>
+</div>
+@endif
 @endsection
 
 @section('scripts')
@@ -892,8 +1043,30 @@
         let stream = null;
         let cameraStream = null;
         let capturedImageData = null;
-        const driverImageMaxDimension = 1280;
-        const driverImageJpegQuality = 0.75;
+        // Upload sizing now comes from config/driver_ai.php instead of being hardcoded.
+        // The browser now keeps a BIGGER, higher-quality copy (upload_max_dimension /
+        // upload_jpeg_quality) so the server's AI label step can read the small sticker
+        // text on the kraft boxes. The server still makes its own 1280px copy for the
+        // on-page thumbnail, so the drivers page itself stays light to load.
+        const driverImageMaxDimension = @json((int) config('driver_ai.upload_max_dimension'));
+        const driverImageJpegQuality = @json((float) config('driver_ai.upload_jpeg_quality'));
+
+        // True only on the ADMIN drivers page. The fulfilled-upload handler uses it to decide
+        // whether to drop in a live AI badge; driver (store-uuid) pages never get any AI markup.
+        const driverIsAdminView = @json(!empty($isAdminView));
+
+        // Camera guide geometry (the yellow border + 3x3 grid on the live preview).
+        // driverGuideInset = how far the guide sits in from each edge, as a fraction of
+        // the picture (0.05 = 5%), read straight from config so nothing is hardcoded.
+        const driverGuideInset = @json((float) config('driver_ai.guide_inset'));
+        // The guide as a normalized {x,y,w,h} rectangle inside the full frame. Because the
+        // WHOLE camera frame is drawn to the capture canvas and the server keeps the aspect
+        // ratio, these same normalized numbers also describe where the guide sits inside the
+        // saved photo, which is why we can send them to the server as guide_rect.
+        const driverGuideRect = { x: driverGuideInset, y: driverGuideInset, w: 1 - (2 * driverGuideInset), h: 1 - (2 * driverGuideInset) };
+        // Remembers the guide rect for the frame that was actually captured/submitted: a live
+        // capture keeps driverGuideRect, a gallery upload clears it to null (no guide sent).
+        let capturedGuideRect = null;
 
         // Initialize camera functionality
         function initCamera() {
@@ -957,6 +1130,16 @@
                 resetCameraUI();
                 startReloadTimer();
             });
+
+            // Keep the yellow guide laid exactly over the live picture. Its position depends
+            // on the video's displayed size, which can change at these moments: when the
+            // stream's metadata/playback starts, if the element resizes, once the modal has
+            // finished opening (sizes are only real when it is visible), and on window
+            // resize/rotate. We bind these here, separately from the three onloadedmetadata
+            // fallbacks in startCamera(), so that existing camera-start logic is untouched.
+            $('#camera-preview').on('loadedmetadata playing resize', positionCameraGuide);
+            $('#cameraModal').on('shown.bs.modal', positionCameraGuide);
+            $(window).on('resize orientationchange', positionCameraGuide);
         }
 
         // Start camera stream
@@ -1106,6 +1289,46 @@
             }
         }
 
+        // Work out where the live camera picture actually sits inside #camera-preview and lay
+        // the yellow guide exactly over it. The <video> element is 100% wide with
+        // object-fit:contain, so the real picture is "letterboxed" inside it: scaled to fit and
+        // centred, leaving empty bars on the sides OR top/bottom. We redo the same contain maths
+        // the browser does, then place #camera-guide using the normalized driverGuideRect.
+        function positionCameraGuide() {
+            const video = document.getElementById('camera-preview');
+            const guide = document.getElementById('camera-guide');
+            if (!video || !guide) {
+                return;
+            }
+
+            // Only show the guide while a live camera is previewing. Hide it when there is no
+            // active stream, when the video is hidden (a captured/uploaded still is showing),
+            // or before the real sizes are known (any dimension is still zero).
+            if (!cameraStream || video.style.display === 'none' ||
+                !video.videoWidth || !video.videoHeight ||
+                !video.clientWidth || !video.clientHeight) {
+                guide.style.display = 'none';
+                return;
+            }
+
+            // object-fit:contain scale = the single factor that fits the WHOLE frame in the box.
+            const scale = Math.min(video.clientWidth / video.videoWidth, video.clientHeight / video.videoHeight);
+            const contentW = video.videoWidth * scale;   // displayed picture width in px
+            const contentH = video.videoHeight * scale;  // displayed picture height in px
+            // Top-left of the real picture inside the element (the letterbox offset), expressed
+            // in #camera-container coordinates (video.offsetLeft/Top), which is what the
+            // absolutely-positioned guide's left/top are measured against.
+            const contentLeft = video.offsetLeft + (video.clientWidth - contentW) / 2;
+            const contentTop = video.offsetTop + (video.clientHeight - contentH) / 2;
+
+            // Place the guide at the normalized rect, measured inside that picture area, then show it.
+            guide.style.left = (contentLeft + driverGuideRect.x * contentW) + 'px';
+            guide.style.top = (contentTop + driverGuideRect.y * contentH) + 'px';
+            guide.style.width = (driverGuideRect.w * contentW) + 'px';
+            guide.style.height = (driverGuideRect.h * contentH) + 'px';
+            guide.style.display = 'block';
+        }
+
         function buildOptimizedDriverImageData(source, sourceWidth, sourceHeight) {
             const scale = Math.min(1, driverImageMaxDimension / Math.max(sourceWidth, sourceHeight));
             const targetWidth = Math.max(1, Math.round(sourceWidth * scale));
@@ -1168,6 +1391,11 @@
             capturedImage.style.display = 'block';
             video.style.display = 'none';
 
+            // This still WAS framed with the on-screen guide, so remember the guide rect to send
+            // with submit, and hide the live overlay (there is no live video to sit over now).
+            capturedGuideRect = driverGuideRect;
+            $('#camera-guide').hide();
+
             // Show retake button and enable submit
             $('#capture-btn').hide();
             $('#upload-btn').hide();
@@ -1211,6 +1439,11 @@
                 capturedImage.style.display = 'block';
                 video.style.display = 'none';
 
+                // A gallery upload was NOT framed with our guide, so send no guide rect and hide
+                // the overlay. The server treats a missing guide as "whole photo" (no inside/outside).
+                capturedGuideRect = null;
+                $('#camera-guide').hide();
+
                 // Update UI buttons
                 $('#capture-btn').hide();
                 $('#upload-btn').hide();
@@ -1243,6 +1476,10 @@
             $('#submission-message').html('');
             $('#file-input').val(''); // Clear file input
             capturedImageData = null;
+            // Forget any remembered guide rect and hide the overlay. On a retake the camera
+            // restarts and the loadedmetadata binding re-shows the guide over the live picture.
+            capturedGuideRect = null;
+            $('#camera-guide').hide();
         }
 
         // Submit the captured image
@@ -1265,17 +1502,25 @@
 
             // Use a short timeout to allow the UI to update before the synchronous AJAX call
             setTimeout(function() {
+                // Build the POST body. guide_rect rides along ONLY for live captures (where the
+                // yellow guide was on screen); gallery uploads leave it off. jQuery serializes a
+                // present object as guide_rect[x], guide_rect[y], guide_rect[w], guide_rect[h].
+                const submitData = {
+                    location: locationName,
+                    image: capturedImageData,
+                    action_type: $('#action_type').val(),
+                    store_uuid: store_uuid,  // Changed from store_id to store_uuid for clarity
+                    _token: $('meta[name="csrf-token"]').attr('content')
+                };
+                if (capturedGuideRect) {
+                    submitData.guide_rect = capturedGuideRect;
+                }
+
                 // Send AJAX request
                 $.ajax({
                     url: '/drivers',
                     type: 'POST',
-                    data: {
-                        location: locationName,
-                        image: capturedImageData,
-                        action_type: $('#action_type').val(),
-                        store_uuid: store_uuid,  // Changed from store_id to store_uuid for clarity
-                        _token: $('meta[name="csrf-token"]').attr('content')
-                    },
+                    data: submitData,
                     success: function(response) {
                         if($('#action_type').val() == 'fulfilled'){
                             // Disable the fulfilled button for this location
@@ -1302,14 +1547,36 @@
 
                             // Check if we already have a FULFILLMENT ATTACHED PHOTO section
                             if (accordionBody.find('h6:contains("FULFILLMENT ATTACHED PHOTO")').length === 0 && response.data && response.data.image_url) {
+                                // The plain thumbnail, exactly as before. Driver pages add only this.
+                                const thumbnailHtml = `<img src="${response.data.image_url}" loading="lazy" decoding="async" class="img-fluid img-thumbnail fulfillment-thumbnail" alt="FULFILLMENT ATTACHED PHOTO">`;
+                                let photoHtml = thumbnailHtml;
+                                @if(!empty($isAdminView))
+                                // ADMIN-only (left OUT of the driver page source by the Blade condition):
+                                // the upload response already carries the server-rendered "Processing"
+                                // badge, so it is pinned on the photo's top-left corner the instant the
+                                // upload finishes. No extra request is needed for it to appear.
+                                if (driverIsAdminView && response.data.ai_badge_html) {
+                                    photoHtml = `<div class="driver-photo-frame">${thumbnailHtml}${response.data.ai_badge_html}</div>`;
+                                }
+                                @endif
+
                                 accordionBody.append(`
                                     <div class="row mt-3">
                                         <div class="col-12">
                                             <h6>FULFILLMENT ATTACHED PHOTO</h6>
-                                            <img src="${response.data.image_url}" loading="lazy" decoding="async" class="img-fluid img-thumbnail fulfillment-thumbnail" alt="FULFILLMENT ATTACHED PHOTO">
+                                            ${photoHtml}
                                         </div>
                                     </div>
                                 `);
+
+                                @if(!empty($isAdminView))
+                                // Keep watching the new badge so "Processing" turns into the count as
+                                // soon as the background scan finishes (ADMIN only; the poller is
+                                // declared in the ADMIN-only script block below).
+                                if (driverIsAdminView && response.data.ai_badge_html && typeof window.watchDriverAiBadge === 'function') {
+                                    window.watchDriverAiBadge();
+                                }
+                                @endif
                             }
 
                             $('#submission-message').html('<div class="alert alert-success">Location marked as fulfilled successfully!</div>');
@@ -1389,4 +1656,218 @@
             restoreAccordionState();
         });
     </script>
+
+    {{-- AI details rendering is ADMIN-only, so the whole script is wrapped in @if and left out
+         entirely on driver (store-uuid) pages, where #driverAiModal and the badges don't exist.
+         pauseReloadTimer/startReloadTimer are global function declarations from the script above,
+         so they are reachable here even though this is a separate script tag. --}}
+    @if(!empty($isAdminView))
+    <script>
+        // The most bowls a fridge can hold; more than this is flagged as over capacity.
+        const driverAiFridgeCapacity = @json((int) config('driver_ai.fridge_capacity'));
+
+        // Show the original photo, then fill the tables and footer from the scan payload.
+        // Everything that comes from the scan is written with .text() (never .html()), so
+        // detection/product strings can never inject markup.
+        function renderDriverAiDetails(ai, imageUrl) {
+            const result = (ai && ai.result) ? ai.result : {};
+            const boxes = result.boxes || {};
+            // Headline count: kraft bowls found inside the guide (0 when absent).
+            const boxTotal = (boxes.total != null) ? boxes.total : 0;
+            // Did the driver frame a border? Prefer the stored rect, fall back to the echoed one.
+            const hasGuide = !!(ai.guide_rect || result.guide_rect);
+
+            // --- Summary line ---------------------------------------------------------------
+            // done -> how many kraft bowls were counted (inside the border, or whole photo when
+            // there was no border), plus an over-capacity note above the fridge limit; failed/skipped -> the status message; anything else
+            // (pending / no result yet) -> a gentle "still checking" note (the page auto-reloads).
+            let summary = '';
+            if (ai.status === 'done') {
+                summary = hasGuide
+                    ? 'Counted ' + boxTotal + ' kraft bowls inside the border.'
+                    : 'Counted ' + boxTotal + ' kraft bowls in the whole photo (no border was used).';
+                // Over capacity: more bowls than the fridge holds means it was overstocked.
+                if (boxTotal > driverAiFridgeCapacity) {
+                    summary += ' Over capacity: this fridge holds at most ' + driverAiFridgeCapacity + ' bowls.';
+                }
+            } else if (ai.status === 'failed') {
+                summary = 'Scan failed: ' + (result.message || 'unknown error');
+            } else if (ai.status === 'skipped') {
+                summary = 'AI scan is turned off for this photo.';
+            } else {
+                summary = (result.message) ? result.message : 'Still checking — this page refreshes automatically.';
+            }
+            $('#driver-ai-summary').text(summary);
+
+            // --- Kraft bowls table (count + per-label breakdown) ----------------------------
+            // Headline count line.
+            $('#driver-ai-box-total').text(boxTotal);
+            // Group the kraft boxes INSIDE the guide by their read label (product name, else the
+            // raw sticker text). Boxes with neither are grouped under "Label not readable".
+            const labelCounts = {};
+            // The Kaggle GPU counter never reads sticker labels, so track whether ANY
+            // inside-guide bowl actually carried a product/label. When none did, the whole
+            // per-label table is hidden below (it would only ever say "Label not readable").
+            let hasReadableLabel = false;
+            (Array.isArray(result.detections) ? result.detections : []).forEach(function(d) {
+                if (d.class !== 'kraft_box' || !d.inside_guide) {
+                    return;
+                }
+                const readable = d.product || d.label_text;
+                if (readable) {
+                    hasReadableLabel = true;
+                }
+                const label = readable || 'Label not readable';
+                labelCounts[label] = (labelCounts[label] || 0) + 1;
+            });
+            // Render one row per label, highest count first.
+            const $boxRows = $('#driver-ai-boxes').empty();
+            Object.keys(labelCounts).sort(function(a, b) { return labelCounts[b] - labelCounts[a]; })
+                .forEach(function(label) {
+                    const $tr = $('<tr></tr>');
+                    $tr.append($('<td></td>').text(label));
+                    $tr.append($('<td class="text-end"></td>').text(labelCounts[label]));
+                    $boxRows.append($tr);
+                });
+            // Show the per-label table only when at least one label was read; otherwise hide it,
+            // since every row would just read "Label not readable" (GPU counter does no OCR).
+            $('#driver-ai-label-table').toggle(hasReadableLabel);
+
+            // --- Footer: model + timing -----------------------------------------------------
+            const model = result.model || {};
+            const parts = [];
+            if (model.name) { parts.push(model.name + (model.version ? (' v' + model.version) : '')); }
+            if (result.duration_ms != null) { parts.push(Math.round(result.duration_ms) + ' ms'); }
+            if (ai.checked_at) { parts.push('at ' + ai.checked_at); }
+            $('#driver-ai-model-info').text(parts.join(' · '));
+
+            // --- Photo: the original image only, with no boxes or labels drawn on it ---------
+            $('#driver-ai-photo').attr('src', imageUrl || '');
+        }
+
+        // Clicking any AI badge opens the details modal for that fulfillment row. Delegated
+        // because the badges live inside accordions built on page load. The badge carries its
+        // scan payload in data-ai (jQuery .data() auto-parses the JSON object) and the thumbnail
+        // URL in data-image. We guard against a string value just in case parsing was skipped.
+        $(document).on('click', '.driver-ai-badge', function() {
+            let ai = $(this).data('ai');
+            if (typeof ai === 'string') {
+                try { ai = JSON.parse(ai); } catch (e) { ai = {}; }
+            }
+            renderDriverAiDetails(ai || {}, $(this).data('image'));
+            $('#driverAiModal').modal('show');
+        });
+
+        // Clicking the fulfillment PHOTO opens the same details window as its AI badge.
+        // The photo and its badge always sit together inside one .driver-photo-frame (both on
+        // page load and right after an upload), so we simply "click" that frame's badge for the
+        // admin. That reuses the badge handler just above: one code path, no copied modal logic,
+        // and the window always shows the badge's latest data (the live poller swaps the badge
+        // when "Processing" turns into a count). A photo with no AI badge (an old, never-scanned
+        // upload) finds no badge to click, so nothing happens. Delegated on document because
+        // photos are added on page load and after uploads.
+        $(document).on('click', '.driver-photo-frame .fulfillment-thumbnail', function() {
+            $(this).closest('.driver-photo-frame').find('.driver-ai-badge').first().trigger('click');
+        });
+
+        // Match the camera modal: stop the 60s page auto-reload while the details modal is open,
+        // and resume it when the modal closes, so the admin isn't interrupted mid-read.
+        $('#driverAiModal').on('show.bs.modal', function() { pauseReloadTimer(); });
+        $('#driverAiModal').on('hidden.bs.modal', function() { startReloadTimer(); });
+
+        // ----------------------------------------------------------------------------------
+        // Live "Processing" -> count badge poller (ADMIN only)
+        // ----------------------------------------------------------------------------------
+        // A fresh upload shows a grey "Processing" badge while the background scan runs. Instead
+        // of waiting for the 60s full-page reload, we poll a tiny endpoint for only the badges
+        // that are still pending and swap each one in place the moment its count is ready.
+
+        // How often to poll while any badge is still pending (milliseconds, from config).
+        const driverAiPollMs = @json((int) config('driver_ai.status_poll_seconds')) * 1000;
+        // Guard flags: never fire two requests at once, and keep at most one timer scheduled.
+        let driverAiPollInFlight = false;
+        let driverAiPollTimer = null;
+
+        // Collect the ids of every badge still showing "Processing" on the page right now.
+        function collectPendingAiIds() {
+            const ids = [];
+            $('.driver-ai-badge-wrap[data-ai-status="pending"]').each(function() {
+                const id = $(this).data('fulfillment-id');
+                if (id) {
+                    ids.push(id);
+                }
+            });
+            return ids;
+        }
+
+        // Ask the server for fresh badge HTML for the still-pending ids and swap each one in
+        // place. Reschedules itself while any badge is still pending; stops when none remain.
+        function pollDriverAiStatuses() {
+            // Clear any scheduled run first so timers can never stack up.
+            if (driverAiPollTimer) {
+                clearTimeout(driverAiPollTimer);
+                driverAiPollTimer = null;
+            }
+
+            const ids = collectPendingAiIds();
+            // Nothing left to watch -> stop polling entirely.
+            if (ids.length === 0) {
+                return;
+            }
+
+            // Never overlap requests. The in-flight request reschedules itself on finish, so a
+            // call that arrives now (for example a brand-new upload) is picked up next tick.
+            if (driverAiPollInFlight) {
+                return;
+            }
+            driverAiPollInFlight = true;
+
+            $.ajax({
+                url: '/drivers/ADMIN/ai-status',
+                type: 'GET',
+                data: { ids: ids.join(',') },
+                success: function(response) {
+                    const data = (response && response.data) ? response.data : {};
+                    // Replace each returned badge wrapper with its freshly rendered HTML. The new
+                    // wrapper carries the updated data-ai-status, so a finished badge drops out of
+                    // the next pending sweep automatically.
+                    Object.keys(data).forEach(function(id) {
+                        const entry = data[id];
+                        if (entry && entry.html) {
+                            $('.driver-ai-badge-wrap[data-fulfillment-id="' + id + '"]').replaceWith(entry.html);
+                        }
+                    });
+                    // An id the server did not return has no AI scan at all (for example the
+                    // snapshot step failed during upload, or the row is gone). Drop its empty
+                    // "pending" wrapper so the page does not keep polling for it forever.
+                    ids.forEach(function(id) {
+                        if (!data[String(id)]) {
+                            $('.driver-ai-badge-wrap[data-fulfillment-id="' + id + '"][data-ai-status="pending"]').remove();
+                        }
+                    });
+                },
+                complete: function() {
+                    // Runs on both success AND error. On a network error nothing was replaced, so
+                    // those badges stay pending and we simply retry on the next tick.
+                    driverAiPollInFlight = false;
+                    if (collectPendingAiIds().length > 0) {
+                        driverAiPollTimer = setTimeout(pollDriverAiStatuses, driverAiPollMs);
+                    }
+                }
+            });
+        }
+
+        // The fulfilled-upload handler (main script) calls this to start watching a brand-new
+        // badge straight away, so "Processing" appears without waiting for the next tick.
+        window.watchDriverAiBadge = function() {
+            pollDriverAiStatuses();
+        };
+
+        // On page load, start polling if anything is already pending (for example a scan that
+        // started a few seconds ago and hasn't finished yet).
+        if (collectPendingAiIds().length > 0) {
+            pollDriverAiStatuses();
+        }
+    </script>
+    @endif
 @endsection

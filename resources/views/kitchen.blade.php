@@ -102,6 +102,15 @@
         @include('partials.admin_help_tooltip', ['text' => 'Tables are grouped by location first, then by system-wide totals. Badge counts help the kitchen compare packed quantities against total orders for each date.'])
     </div>
     @endif
+    {{-- "Search location" box: ADMIN kitchen page only (never on a store's own kitchen page).
+         It hides the location tables below (each one marked data-admin-location-search-item)
+         whose name does not contain the typed text. The "Catering-Station Total Orders"
+         table at the bottom is a total for ALL locations, so it is not marked and always stays. --}}
+    @if($title == 'ADMIN')
+    <div class="row">
+        @include('partials.admin_location_search', ['class' => 'col-12 col-md-6 col-lg-4 mb-3'])
+    </div>
+    @endif
     <div class="row">
         <div class="col-12">
             @foreach($arrData as $location => $days)
@@ -116,6 +125,10 @@
                     }
                     if (!$hasProducts) continue;
                 @endphp
+                {{-- One wrapper per location (its table + the <br> gap after it) so the ADMIN
+                     location search can hide both together; otherwise every hidden table would
+                     leave its blank <br> line behind. The data-attributes do nothing on store pages. --}}
+                <div data-admin-location-search-item data-location-name="{{ $location }}">
                 <div class="table-responsive">
                     <table class="table table-bordered table-striped table-hover table-vcenter table-condensed">
                         <thead>
@@ -203,6 +216,7 @@
                     </table>
                 </div>
                 <br>
+                </div>
             @endforeach
             <div class="table-responsive">
                 <table class="table table-bordered table-hover table-vcenter table-condensed">

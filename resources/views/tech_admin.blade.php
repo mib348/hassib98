@@ -303,12 +303,17 @@ Door Status column:
 • prefers lock_status plus door_sensor_status from the Pi payload
 • falls back to the older legacy door_status when needed'])
     </div>
-    {{-- PI Status filter (left) + last update / Logout (right). On phones the two
-         parts stack; from the "sm" width (576px) they sit side by side.
-         The filter only changes which rows are SHOWN; bulk buttons still target
+    {{-- "Search location" box + PI Status filter (left) + last update / Logout (right).
+         On phones the three parts stack; from the "sm" width (576px) search and PI Status
+         sit side by side with last update / Logout on the next line; from "lg" (992px)
+         all three share one line.
+         Both filters only change which rows are SHOWN; bulk buttons still target
          every location. "Offline 7+ days" uses the server's long_offline flag
-         (TechAdminController::LONG_OFFLINE_AFTER_SECONDS). --}}
+         (TechAdminController::LONG_OFFLINE_AFTER_SECONDS).
+         The search box comes from the shared partial (same box as Drivers/Kitchen ADMIN);
+         renderCurrentRows() below asks it which locations to show. --}}
     <div class="row g-2 align-items-end mb-2">
+        @include('partials.admin_location_search', ['class' => 'col-12 col-sm-6 col-lg-3'])
         <div class="col-12 col-sm-6 col-lg-3">
             <label for="tech-admin-status-filter" class="form-label fw-bold admin-help-label">PI Status
                 @include('partials.admin_help_tooltip', ['text' => 'Filter locations by PI Status:
@@ -326,7 +331,7 @@ Door Status column:
                 <option value="unknown">Unknown</option>
             </select>
         </div>
-        <div class="col-12 col-sm-6 col-lg-9 d-flex justify-content-sm-end align-items-center gap-2">
+        <div class="col-12 col-lg-6 d-flex justify-content-sm-end align-items-center gap-2">
             <span class="tech-admin-meta" id="tech-admin-last-updated">Last update: waiting for first refresh</span>
             {{-- Logout ends the shared admin sign-in for this browser (Master Admin too,
                  because both pages share one password session). Hidden inside the
@@ -601,6 +606,12 @@ All commands are sent before one shared status wait of up to 12 seconds. Request
             }
 
             function emptyRowsMessage(selectedFilter) {
+                // A typed location search that hides every row gets its own message,
+                // so the admin knows the search (not the PI Status filter) emptied the table.
+                if (window.adminLocationSearch.term() !== '') {
+                    return 'No locations match your search.';
+                }
+
                 return {
                     online: 'No online locations found.',
                     offline: 'No offline locations found.',
@@ -621,7 +632,13 @@ All commands are sent before one shared status wait of up to 12 seconds. Request
 
             function renderCurrentRows() {
                 const selectedFilter = getSelectedPiStatusFilter();
-                $('#techAdminTable tbody').html(renderRows(filterRowsByPiStatus(statusRows, selectedFilter), selectedFilter));
+                // Two filters, one after the other: first the PI Status dropdown, then the
+                // "Search location" box (shared partial). statusRows itself is never changed,
+                // so clearing either filter brings every row straight back.
+                const visibleRows = filterRowsByPiStatus(statusRows, selectedFilter).filter(function (row) {
+                    return window.adminLocationSearch.matches(row.location);
+                });
+                $('#techAdminTable tbody').html(renderRows(visibleRows, selectedFilter));
                 // Newly rendered buttons must inherit the in-flight request lock.
                 $('.js-tech-device-action').each(function () {
                     $(this).prop('disabled', isDispatching || pendingLocations.has($(this).data('location')));
@@ -830,6 +847,12 @@ All commands are sent before one shared status wait of up to 12 seconds. Request
             // command results live outside the DOM, so changing the filter while
             // a request runs is safe and never unlocks a busy row.
             $(document).on('change', '#tech-admin-status-filter', function () {
+                renderCurrentRows();
+            });
+
+            // Same for every keystroke in the "Search location" box (and its Clear button,
+            // which fires this same "input" event): re-draw from the cached list, no server call.
+            $(document).on('input', '#admin-location-search', function () {
                 renderCurrentRows();
             });
 
