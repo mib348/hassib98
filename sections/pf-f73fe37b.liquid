@@ -72,19 +72,23 @@ If you plan to remove PageFly, please see the guide in our help center first: ht
     populateStationDropdown() fills it from getLocationsList's "info_box" and keeps it hidden
     (hidden attribute) while the admin has it switched off. No display rule here on purpose,
     so the hidden attribute always wins. pre-line keeps the admin's line breaks.
+    Font: the theme's own body font from Theme settings (--font-body-*, set by the theme
+    layout), because the Bootstrap CSS on this page would otherwise switch it to the system font.
   */
   .__pf.__pf_O7hLjcWL .bestellen-info-box {
     background: rgba(189, 158, 127, 0.14);
     border: 1px solid var(--bestellen-panel-border);
-    border-left: 4px solid var(--bestellen-accent);
     border-radius: 6px;
     color: var(--bestellen-copy);
+    font-family: var(--font-body-family);
     font-size: 16px;
+    font-style: var(--font-body-style);
+    font-weight: var(--font-body-weight);
     line-height: 1.45;
     margin-bottom: 1.25rem;
     overflow-wrap: anywhere;
     padding: 0.85rem 1rem;
-    text-align: left;
+    text-align: center;
     white-space: pre-line;
   }
 
