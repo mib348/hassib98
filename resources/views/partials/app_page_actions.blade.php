@@ -13,7 +13,8 @@
         ['label' => 'Location Stores', 'path' => '/stores'],
         ['label' => 'Locations Revenue', 'path' => '/locations_revenue'],
         ['label' => 'Location Settings', 'path' => '/locations_text'],
-        ['label' => 'Tech Admin', 'path' => '/tech/admin'],
+        // "Admin Tech" (not "Tech Admin") so it lines up with Admin Kitchen / Admin Drivers; same label as the left menu in app_nav.
+        ['label' => 'Admin Tech', 'path' => '/tech/admin'],
         ['label' => 'Admin Kitchen', 'path' => '/kitchen/ADMIN?menu=1'],
         ['label' => 'Admin Drivers', 'path' => '/drivers/ADMIN?menu=1'],
         ['label' => 'Admin RPI', 'path' => '/order_details_for_rpi/ADMIN?menu=1'],

@@ -13,7 +13,8 @@
     <s-link href="/stores">Location Stores</s-link>
     <s-link href="/locations_revenue">Locations Revenue</s-link>
     <s-link href="/locations_text">Location Settings</s-link>
-    <s-link href="/tech/admin">Tech Admin</s-link>
+    {{-- Named "Admin Tech" (not "Tech Admin") so it lines up with Admin Kitchen / Admin Drivers below. Keep the same label in app_page_actions. --}}
+    <s-link href="/tech/admin">Admin Tech</s-link>
     <s-link href="/kitchen/ADMIN?menu=1">Admin Kitchen</s-link>
     <s-link href="/drivers/ADMIN?menu=1">Admin Drivers</s-link>
     {{-- Temporarily hidden --}}
