@@ -1515,9 +1515,16 @@ class ShopifyController extends Controller
         $arrPublicLocations = $arrLocations->where('location_public_private', 'PUBLIC')->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
         $arrPrivateLocations = $arrLocations->where('location_public_private', 'PRIVATE')->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
 
+        // "Bestellen" page info box: the storefront location choice page already calls this endpoint,
+        // so the message rides along here (no extra request). It is only sent when the admin switched it
+        // on (Locations page) AND typed a text; otherwise null, and the storefront keeps the box hidden.
+        $arrBestellenInfoBox = PersonalNotepad::getBestellenInfoBox();
+        $strBestellenInfoBox = $arrBestellenInfoBox['active'] ? trim($arrBestellenInfoBox['text']) : '';
+
         return response()->json([
             'public' => $arrPublicLocations,
-            'private' => $arrPrivateLocations
+            'private' => $arrPrivateLocations,
+            'info_box' => $strBestellenInfoBox !== '' ? $strBestellenInfoBox : null
         ]);
     }
 
