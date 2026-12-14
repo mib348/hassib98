@@ -20,4 +20,6 @@
     {{-- Temporarily hidden --}}
     {{-- <s-link href="/home_delivery">Home Delivery Overview</s-link> --}}
     <s-link href="/order_details_for_rpi/ADMIN?menu=1">Admin RPI</s-link>
+    {{-- General settings that belong to no single location (e.g. the Bestellen page info box). Last, like a usual app Settings entry. Keep the same label in app_page_actions. --}}
+    <s-link href="/personal_notepad">Settings</s-link>
 </s-app-nav>

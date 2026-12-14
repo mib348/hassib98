@@ -25,9 +25,8 @@ class LocationsTextController extends Controller
     {
         $arrLocations = Locations::whereNotIn('name', ['Additional Inventory', 'Default Menu', 'Snacks and Drinks'])->orderBy('name', 'asc')->get();
         $personal_notepad = PersonalNotepad::select('note')->where('key', 'LOCATION_TEXT')->first();
-        // Saved "Bestellen page info box" (switch + message) so the form at the top of the page shows the current state.
-        $arrBestellenInfoBox = PersonalNotepad::getBestellenInfoBox();
-        return view('locations_text', ['arrLocations' => $arrLocations, 'personal_notepad' => optional($personal_notepad)->note, 'arrBestellenInfoBox' => $arrBestellenInfoBox]);
+        // The Bestellen page info box is no longer shown here: it moved to the Settings page (PersonalNotepadController::index).
+        return view('locations_text', ['arrLocations' => $arrLocations, 'personal_notepad' => optional($personal_notepad)->note]);
     }
 
     /**

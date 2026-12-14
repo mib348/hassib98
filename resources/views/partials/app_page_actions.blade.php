@@ -18,6 +18,8 @@
         ['label' => 'Admin Kitchen', 'path' => '/kitchen/ADMIN?menu=1'],
         ['label' => 'Admin Drivers', 'path' => '/drivers/ADMIN?menu=1'],
         ['label' => 'Admin RPI', 'path' => '/order_details_for_rpi/ADMIN?menu=1'],
+        // General settings that belong to no single location (e.g. the Bestellen page info box); same label and place as the left menu in app_nav.
+        ['label' => 'Settings', 'path' => '/personal_notepad'],
     ];
 
     $currentPath = '/'.trim(request()->path(), '/');
