@@ -6,6 +6,8 @@ use App\Models\Locations;
 use App\Models\OrderDetailsForRpi;
 use App\Models\Stores;
 use App\Models\User;
+use Carbon\Carbon;
+use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -110,6 +112,8 @@ class OrderDetailsForRpiController extends Controller
         // Never accept DataTables' unbounded "all rows" length or client-supplied
         // SQL column names. Invalid request shapes return 422 instead of reaching
         // the query builder; unsupported display-column sorting uses the default.
+        // The table has 6 columns, numbered 0 (Order) to 5 (Image after), so a
+        // higher column number can never come from the real page and is refused.
         $input = $request->validate([
             'draw' => 'required|integer|min:0|max:2147483647',
             'start' => 'sometimes|integer|min:0|max:2147483647',
@@ -118,7 +122,7 @@ class OrderDetailsForRpiController extends Controller
             'search.value' => 'nullable|string|max:200',
             'order' => 'sometimes|array|max:2',
             'order.*' => 'array',
-            'order.*.column' => 'sometimes|integer|min:0|max:11',
+            'order.*.column' => 'sometimes|integer|min:0|max:5',
             'order.*.dir' => 'sometimes|in:asc,desc',
         ]);
 
@@ -128,8 +132,11 @@ class OrderDetailsForRpiController extends Controller
         if ($search !== '') {
             // Group every search condition inside the already-authorized location
             // scope. The builder binds user text as a value, never as SQL syntax.
+            // Only the values the table shows as text are searched (order number,
+            // location, scheduled pickup date), so a match is always visible in
+            // its row. Hidden device details (status, items...) are not searched.
             $query->where(function ($searchQuery) use ($search) {
-                foreach (['location', 'order', 'status', 'pick-up-date', 'time-of-pick-up', 'door-open-time', 'image-before', 'image-after', 'items-bought', 'created_at', 'updated_at'] as $column) {
+                foreach (['order', 'location', 'pick-up-date'] as $column) {
                     $searchQuery->orWhere($column, 'like', '%'.$search.'%');
                 }
                 // The table displays ISO dates even for old DD-MM-YYYY values.
@@ -145,7 +152,12 @@ class OrderDetailsForRpiController extends Controller
             });
         }
         $filtered = (clone $query)->count();
-        $sortColumns = [0 => 'location', 1 => 'order', 2 => 'pick-up-date', 10 => 'created_at', 11 => 'updated_at'];
+        // DataTables sends the POSITION of the clicked column header. This maps
+        // each sortable position to the database column behind it:
+        //   0 = Order, 1 = Location, 2 = Scheduled pickup date,
+        //   3 = Timestamp QR code scan (stored as created_at, see qrCodeScanTime()).
+        // Positions 4 and 5 (the image links) cannot be sorted.
+        $sortColumns = [0 => 'order', 1 => 'location', 2 => 'pick-up-date', 3 => 'created_at'];
         $sorts = [];
         foreach ($input['order'] ?? [] as $sort) {
             if (! isset($sort['column'], $sortColumns[$sort['column']])) {
@@ -157,14 +169,16 @@ class OrderDetailsForRpiController extends Controller
         // Default order is scheduled date, then the numeric order number. A
         // date-header click keeps the same order-number tie-breaker unless the
         // client explicitly requests a direction for that second column.
-        $sorts = $sorts ?: [2 => 'desc', 1 => 'desc'];
-        if (isset($sorts[2]) && ! isset($sorts[1])) {
-            $sorts[1] = 'desc';
+        $sorts = $sorts ?: [2 => 'desc', 0 => 'desc'];
+        if (isset($sorts[2]) && ! isset($sorts[0])) {
+            $sorts[0] = 'desc';
         }
+        // Read only the database columns the table needs: the order (number +
+        // Shopify id for the link), location, pickup date, the QR scan time
+        // (created_at) and the two image fields.
         $query->select([
-            'id', 'order_id', 'location', 'order', 'pick-up-date', 'status',
-            'time-of-pick-up', 'door-open-time', 'image-before', 'image-after',
-            'items-bought', 'created_at', 'updated_at',
+            'id', 'order_id', 'location', 'order', 'pick-up-date',
+            'image-before', 'image-after', 'created_at',
         ]);
         foreach ($sorts as $column => $direction) {
             if ($column === 2) {
@@ -176,40 +190,30 @@ class OrderDetailsForRpiController extends Controller
         $rows = $query->orderBy('id', 'desc')
             ->offset((int) ($input['start'] ?? 0))->limit((int) ($input['length'] ?? 10))->get();
 
-        // A join could duplicate table rows when historical orders share an ID.
-        // Fetch only this page's order data once, then require one unambiguous
-        // match. Quantity means stored ordered units, never units collected.
-        $orders = $rows->isEmpty() ? collect() : DB::table('orders')
-            ->whereIn('order_id', $rows->pluck('order_id')->unique()->all())
-            ->get(['order_id', 'line_items'])->groupBy('order_id');
         $shopifyOrdersUrl = $rows->isEmpty() ? null : $this->shopifyOrdersUrl();
-        $data = $rows->map(function ($row) use ($orders, $shopifyOrdersUrl) {
-            $matches = $orders->get($row->order_id, collect());
+        $data = $rows->map(function ($row) use ($shopifyOrdersUrl) {
             $beforeImages = $this->reportedValues($row->{'image-before'});
             $afterImages = $this->reportedValues($row->{'image-after'});
             // Keep the real Shopify ID as decimal text, never substitute the
             // displayed order number or round an imprecise floating-point ID.
             $orderId = is_int($row->order_id) || is_string($row->order_id) ? (string) $row->order_id : '';
 
+            // One table row. The keys follow the column order the client asked
+            // for: Order, Location, Scheduled pickup date, Timestamp QR code
+            // scan, Image before, Image after. The *_image_urls lists hold the
+            // browser address of each image (null when it cannot be shown) and
+            // line up position-by-position with before_images / after_images.
             return [
-                'location' => $row->location,
                 'order_number' => $row->order,
                 'shopify_order_url' => $shopifyOrdersUrl !== null && preg_match('/\A[1-9][0-9]*\z/', $orderId)
                     ? $shopifyOrdersUrl.$orderId : null,
+                'location' => $row->location,
                 'scheduled_pickup_date' => $this->pickupDate($row->{'pick-up-date'}),
-                'status' => $this->reportedValues($row->status),
-                'ordered_units' => $matches->count() === 1 ? $this->orderedUnits($matches->first()->line_items) : null,
-                'pickup_times' => $this->reportedValues($row->{'time-of-pick-up'}),
-                'door_open_values' => $this->reportedValues($row->{'door-open-time'}),
+                'qr_code_scanned_at' => $this->qrCodeScanTime($row->created_at),
                 'before_images' => $beforeImages,
                 'after_images' => $afterImages,
                 'before_image_urls' => array_map(fn ($reference) => $this->publicImageUrl($reference), $beforeImages),
                 'after_image_urls' => array_map(fn ($reference) => $this->publicImageUrl($reference), $afterImages),
-                'reported_items' => $this->reportedValues($row->{'items-bought'}),
-                // Database timestamps stay in their stored UTC representation.
-                // Reported pickup times above have an unverified source timezone.
-                'recorded_at' => $row->created_at,
-                'updated_at' => $row->updated_at,
             ];
         });
 
@@ -375,34 +379,38 @@ class OrderDetailsForRpiController extends Controller
         }, is_array($decoded) ? $decoded : [$decoded]);
     }
 
-    private function orderedUnits($lineItems): ?int
+    /**
+     * Value for the "Timestamp QR code scan" column.
+     *
+     * WHAT IT IS: the moment the server saved this order's pickup record.
+     * The customer scans the order's QR code at the fridge, the fridge's
+     * Raspberry Pi sends an "orders/fulfilled" MQTT message for that order,
+     * and MqttSubscribe saves it straight away as a `fulfillments` row. So the
+     * row's created_at is the QR code scan time as the server knows it
+     * (normally only seconds after the real scan). It is the same value the
+     * old "Recorded" column showed. Current fridges send no scan time of their
+     * own, so this is the only scan time that exists for every row.
+     *
+     * WHY CONVERT: Laravel writes created_at in the app timezone (UTC), but
+     * the admin reads local time. It is converted to the business timezone the
+     * Pi order sync already uses (config mqtt-client.order_sync.timezone).
+     *
+     * A value that cannot be read as a date is shown unchanged instead of
+     * guessing (the same rule pickupDate() follows).
+     */
+    private function qrCodeScanTime($recordedAt): ?string
     {
-        $items = json_decode((string) $lineItems);
-        if (! is_array($items) || $items === []) {
+        if ($recordedAt === null || trim((string) $recordedAt) === '') {
             return null;
         }
 
-        $total = 0;
-        foreach ($items as $item) {
-            $quantity = is_object($item) ? ($item->quantity ?? null) : null;
-            // Only explicit nonnegative integer quantities are meaningful. Do
-            // not count list entries, infer absent quantities, or coerce booleans,
-            // fractional values or malformed data into a plausible-looking sum.
-            if (is_string($quantity) && preg_match('/^\d+$/D', $quantity)) {
-                $digits = ltrim($quantity, '0');
-                $maximum = (string) PHP_INT_MAX;
-                if (strlen($digits) > strlen($maximum) || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) > 0)) {
-                    return null;
-                }
-                $quantity = (int) $quantity;
-            }
-            if (! is_int($quantity) || $quantity < 0 || $quantity > PHP_INT_MAX - $total) {
-                return null;
-            }
-            $total += $quantity;
+        try {
+            return Carbon::parse($recordedAt, config('app.timezone'))
+                ->setTimezone(config('mqtt-client.order_sync.timezone', 'Europe/Berlin'))
+                ->format('Y-m-d H:i:s');
+        } catch (InvalidFormatException) {
+            return (string) $recordedAt;
         }
-
-        return $total;
     }
 
     /*

@@ -38,7 +38,9 @@
         .rpi-order-details .page-link { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
         .rpi-order-details .dataTables_processing { position: static; width: auto; height: auto; margin: .75rem 0; padding: .75rem; text-align: left; }
         .rpi-order-details .rpi-table-scroll { max-width: 100%; }
-        .rpi-order-details table { width: 100% !important; min-width: 110rem; table-layout: fixed; }
+        /* Six columns only, so the table needs far less room than before; narrow
+           phones still scroll it sideways instead of squashing the columns. */
+        .rpi-order-details table { width: 100% !important; min-width: 48rem; table-layout: fixed; }
         .rpi-order-details th,
         .rpi-order-details td { overflow-wrap: anywhere; white-space: normal; vertical-align: top; }
         .rpi-order-details .rpi-value-list { padding-left: 1.1rem; margin-bottom: 0; }
@@ -91,18 +93,22 @@
 @endif
 
 
-{{-- Fetch one page of fulfillments. Each device field stays independent:
-     matching positions in separate lists do not identify the same event. --}}
+{{-- Fetch one page of fulfillments (one row per picked-up order). The table
+     shows only what the client asked for, in this order: Order, Location,
+     Scheduled pickup date, Timestamp QR code scan, Image before, Image after.
+     $scanTimezone is the business timezone the QR scan times are shown in
+     (the same setting the Pi order sync uses), so the notes name it exactly. --}}
+@php($scanTimezone = config('mqtt-client.order_sync.timezone', 'Europe/Berlin'))
 <div class="container-fluid p-2 rpi-order-details">
     <div class="admin-help-row">
         <span class="fw-semibold">Order fulfillment details</span>
-        @include('partials.admin_help_tooltip', ['text' => 'Each row shows an order-level fulfillment record updated by the device, not a complete pickup event history. Each reported list is independent; matching list positions do not establish the same event. Missing details are left empty.'])
+        @include('partials.admin_help_tooltip', ['text' => 'Each row is one order picked up at a fridge. After the customer scans the order\'s QR code, the fridge (Raspberry Pi) reports the pickup to the server and the row appears here.'])
     </div>
     <div class="admin-help-row">
         <span class="fw-semibold">RPI details table</span>
-        @include('partials.admin_help_tooltip', ['text' => 'Search and pagination read existing fulfillment records for the permitted locations. Scroll the table horizontally to see all columns. The table starts with the latest scheduled pickup date, then the highest order number, and refreshes every 60 seconds while preserving your search and page. Linked order numbers open Shopify in a new tab. Click an image reference to preview it here. Supported public Laravel storage paths and HTTP or HTTPS URLs load only when clicked; the original reference stays visible. Unsupported references cannot be previewed, and image availability is not verified.'])
+        @include('partials.admin_help_tooltip', ['text' => 'Search by order number, location or scheduled pickup date. The table starts with the latest scheduled pickup date, then the highest order number, and refreshes every 60 seconds while keeping your search and page. Order numbers open the order in Shopify in a new tab. Click View to open the before or after image here on the page. No image means the fridge did not send an image for that order.'])
     </div>
-    <p id="rpi-data-notes" class="small text-muted mb-2">Reported pickup timestamps are shown unchanged; their source timezone is unverified. Door-open units are unverified. Missing details are left empty.</p>
+    <p id="rpi-data-notes" class="small text-muted mb-2">QR code scan times are shown in {{ $scanTimezone }} time. Click View to open an image here on the page.</p>
     <div id="rpi-load-error" class="alert alert-warning" role="alert" hidden>
         <span>Unable to load fulfillment records. Please retry.</span>
         <button id="rpi-retry" type="button" class="btn btn-outline-dark btn-sm ms-2">Retry</button>
@@ -110,21 +116,17 @@
     <div id="rpi-table-region" aria-busy="false">
         <table id="rpi-fulfillments" aria-label="Order fulfillment details" aria-describedby="rpi-data-notes" class="table table-bordered table-striped table-hover table-vcenter table-condensed js-dataTable-full">
             <thead>
+                {{-- Column order = the client's list. The JS "columns" setting
+                     below must keep exactly the same order. --}}
                 <tr>
+                    <th scope="col">Order</th>
                     <th scope="col">Location</th>
-                    <th scope="col">Order #</th>
                     <th scope="col">Scheduled pickup date</th>
-                    <th scope="col">Fulfillment status</th>
-                    <th scope="col">Ordered units — stored order
-                        @include('partials.admin_help_tooltip', ['text' => 'Sum of the explicit line-item quantities in the stored Shopify order. These quantities can include removed or refunded units and are not collected quantities. Reported items are not used to calculate this value.'])
+                    <th scope="col">Timestamp QR code scan
+                        @include('partials.admin_help_tooltip', ['text' => 'When the fridge reported this order\'s QR code scan to the server, in '.$scanTimezone.' time. The fridge reports it right after the scan and pickup, so it is normally only seconds after the real scan.'])
                     </th>
-                    <th scope="col">Reported pickup timestamps</th>
-                    <th scope="col">Reported door-open values</th>
-                    <th scope="col">Before image references</th>
-                    <th scope="col">After image references</th>
-                    <th scope="col">Reported items</th>
-                    <th scope="col">Recorded (UTC)</th>
-                    <th scope="col">Last updated (UTC)</th>
+                    <th scope="col">Image before</th>
+                    <th scope="col">Image after</th>
                 </tr>
             </thead>
             <tbody></tbody>
@@ -231,29 +233,47 @@
                 return link.outerHTML;
             }
 
-            function renderList(values, type, imageLabel, imageUrls) {
+            // imageLabel ("Before"/"After") turns the list into image links;
+            // orderNumber is only used to title the popup ("... order 97657").
+            function renderList(values, type, imageLabel, imageUrls, orderNumber) {
                 if (!Array.isArray(values) || values.length === 0) {
+                    // An image column says "No image" so an empty cell is never
+                    // mistaken for a loading problem: the fridge sent no image.
+                    if (typeof imageLabel === 'string' && type === 'display') {
+                        const noImage = document.createElement('span');
+                        noImage.className = 'text-muted';
+                        noImage.textContent = 'No image';
+                        return noImage.outerHTML;
+                    }
                     return renderScalar(null, type);
                 }
                 if (type !== 'display') {
                     return values.join(' ');
                 }
                 const list = document.createElement('ul');
-                list.className = 'rpi-value-list';
+                // A single entry needs no bullet; several entries keep the list look.
+                list.className = values.length > 1 ? 'rpi-value-list' : 'list-unstyled mb-0';
                 values.forEach(function (value, index) {
                     const item = document.createElement('li');
                     if (typeof imageLabel === 'string') {
-                        // Keep references as button text and data, not image src.
-                        // This preserves each independent list without prefetching.
+                        // Keep references as button data, not image src, so no
+                        // image is downloaded until the admin clicks "View".
                         const button = document.createElement('button');
                         button.type = 'button';
                         button.className = 'btn btn-link rpi-image-reference';
-                        button.textContent = String(value);
+                        // The link just says "View" (numbered when the fridge sent
+                        // several images, e.g. one per scan). The raw file name or
+                        // URL is kept in data-image-reference and shown as the
+                        // caption inside the popup.
+                        const number = values.length > 1 ? ' ' + (index + 1) : '';
+                        button.textContent = 'View' + number;
+                        button.setAttribute('aria-label', 'View ' + imageLabel.toLowerCase() + ' image' + number);
                         button.dataset.imageReference = String(value);
                         // URL positions map to references within this one field.
                         // Before/after lists remain independent, not paired events.
                         button.dataset.imageUrl = Array.isArray(imageUrls) ? (previewUrl(imageUrls[index]) || '') : '';
                         button.dataset.imageLabel = imageLabel;
+                        button.dataset.orderNumber = orderNumber === null || orderNumber === undefined ? '' : String(orderNumber);
                         button.setAttribute('aria-haspopup', 'dialog');
                         item.appendChild(button);
                     } else {
@@ -285,7 +305,10 @@
                 resetImagePreview();
                 imageTrigger = button;
                 const reference = button.dataset.imageReference;
-                imageTitle.textContent = button.dataset.imageLabel + ' image preview';
+                // Popup title names the column and the order, e.g.
+                // "Image before – order 97657", so it is clear which photo is open.
+                imageTitle.textContent = 'Image ' + button.dataset.imageLabel.toLowerCase()
+                    + (button.dataset.orderNumber ? ' – order ' + button.dataset.orderNumber : '');
                 imageCaption.textContent = reference;
                 imageDialog.showModal();
                 imageClose.focus();
@@ -345,7 +368,9 @@
                 searchDelay: 350,
                 pageLength: 10,
                 lengthMenu: [[5, 10, 20, 50], [5, 10, 20, 50]],
-                order: [[2, 'desc'], [1, 'desc']],
+                // Newest scheduled pickup date first, then highest order number
+                // (column 2 = Scheduled pickup date, column 0 = Order).
+                order: [[2, 'desc'], [0, 'desc']],
                 orderMulti: false,
                 dom: '<"rpi-table-controls"lf>r<"table-responsive rpi-table-scroll"t><"rpi-table-controls"ip>',
                 language: {
@@ -353,19 +378,15 @@
                     emptyTable: 'No fulfillment records to display.',
                     zeroRecords: 'No matching fulfillment records.'
                 },
+                // Same order as the <th> headers above. The column positions
+                // (0-5) are also what the server's sort map expects.
                 columns: [
-                    { data: 'location', render: renderScalar },
                     { data: 'order_number', render: renderOrder },
+                    { data: 'location', render: renderScalar },
                     { data: 'scheduled_pickup_date', render: renderScalar },
-                    { data: 'status', render: renderList, orderable: false },
-                    { data: 'ordered_units', render: renderScalar, orderable: false },
-                    { data: 'pickup_times', render: renderList, orderable: false },
-                    { data: 'door_open_values', render: renderList, orderable: false },
-                    { data: 'before_images', render: function (values, type, row) { return renderList(values, type, 'Before', row.before_image_urls); }, orderable: false },
-                    { data: 'after_images', render: function (values, type, row) { return renderList(values, type, 'After', row.after_image_urls); }, orderable: false },
-                    { data: 'reported_items', render: renderList, orderable: false },
-                    { data: 'recorded_at', render: renderScalar },
-                    { data: 'updated_at', render: renderScalar }
+                    { data: 'qr_code_scanned_at', render: renderScalar },
+                    { data: 'before_images', render: function (values, type, row) { return renderList(values, type, 'Before', row.before_image_urls, row.order_number); }, orderable: false },
+                    { data: 'after_images', render: function (values, type, row) { return renderList(values, type, 'After', row.after_image_urls, row.order_number); }, orderable: false }
                 ],
                 ajax: function (parameters, callback) {
                     const sequence = ++requestSequence;
