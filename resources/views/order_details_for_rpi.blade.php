@@ -38,16 +38,51 @@
         .rpi-order-details .page-link { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
         .rpi-order-details .dataTables_processing { position: static; width: auto; height: auto; margin: .75rem 0; padding: .75rem; text-align: left; }
         .rpi-order-details .rpi-table-scroll { max-width: 100%; }
-        /* Six columns only, so the table needs far less room than before; narrow
-           phones still scroll it sideways instead of squashing the columns. */
-        .rpi-order-details table { width: 100% !important; min-width: 48rem; table-layout: fixed; }
-        .rpi-order-details th,
-        .rpi-order-details td { overflow-wrap: anywhere; white-space: normal; vertical-align: top; }
+        /* COLUMN WIDTHS: "auto" layout = every column is only as wide as its
+           content needs (a short order number gets a narrow column, a long
+           location name a wider one) instead of six equal columns. The table
+           still spans the page width. When the screen is narrower than the
+           content (phones), the table scrolls sideways inside its own box
+           (.rpi-table-scroll above); the page itself never scrolls sideways. */
+        .rpi-order-details table { width: 100% !important; table-layout: auto; }
+        /* CELLS: every value stays on ONE line (td nowrap), so each row is one
+           compact line and a long location name never makes its row taller.
+           Only the header text (th) may wrap onto 2-3 lines when space is
+           short. A row grows only for several "View" links, listed under each
+           other. Everything starts at the top of its cell, next to the sort
+           arrows (↑↓), which DataTables' compact style draws at the top too. */
+        .rpi-order-details th { white-space: normal; vertical-align: top; }
+        .rpi-order-details td { white-space: nowrap; vertical-align: top; }
+        /* HEADER PADDING in the compact table: DataTables' compact style keeps
+           only 20px on the right of every header, slightly less than its two
+           sort arrows need, so "↑" could touch the text of a narrow column
+           (e.g. "Order"). Sortable headers get 1.75rem (28px) instead; the two
+           image headers have no arrows, so they keep the normal small padding. */
+        .rpi-order-details table.dataTable.table-sm > thead > tr > th { padding-right: 1.75rem; }
+        .rpi-order-details table.dataTable.table-sm > thead > tr > th.sorting_disabled { padding-right: .25rem; }
+        /* ALIGNMENT: these classes are given to the columns in the DataTables
+           "columns" list in the script below (header + body cells):
+           - rpi-col-order = order numbers right-aligned (like numbers in a sheet);
+           - rpi-col-date  = scheduled pickup date and QR scan time centered.
+           Location and the two image columns stay left-aligned. */
+        .rpi-order-details .rpi-col-order { text-align: right; }
+        .rpi-order-details .rpi-col-date { text-align: center; }
+        /* PINNED ORDER COLUMN: when the table scrolls sideways (phones), the
+           Order column stays on the left, so every row still shows its order
+           number. Table cells have a solid background, so the other columns
+           slide underneath it. "table.dataTable" makes this rule stronger than
+           DataTables' own "position: relative" on the sortable header cells. */
+        .rpi-order-details table.dataTable .rpi-col-order { position: sticky; left: 0; z-index: 1; }
+        /* Several images = a bulleted list of "View 1", "View 2"... links,
+           one per line, with no extra gap between the lines. */
         .rpi-order-details .rpi-value-list { padding-left: 1.1rem; margin-bottom: 0; }
-        .rpi-order-details .rpi-value-list li + li { margin-top: .35rem; }
         .rpi-order-details .admin-help-row { flex-wrap: wrap; }
         .rpi-order-details .admin-help-tooltip:focus-visible { outline: 2px solid #0d6efd; outline-offset: 3px; }
-        .rpi-order-details .rpi-image-reference { min-height: 44px; max-width: 100%; padding: .25rem 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+        /* "View" image links: a link-style button exactly one text line tall
+           (24px = the minimum comfortable tap size), without the usual button
+           padding and border, so it lines up with the text in the other cells.
+           "View 1" never splits over two lines. */
+        .rpi-order-details .rpi-image-reference { min-height: 24px; padding: 0; border: 0; vertical-align: baseline; text-align: left; white-space: nowrap; }
         .rpi-order-details .rpi-image-dialog { width: min(56rem, calc(100vw - 2rem)); max-width: calc(100vw - 2rem); max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); padding: 1rem; border: 1px solid #6c757d; border-radius: .5rem; overflow: auto; }
         .rpi-order-details .rpi-image-dialog::backdrop { background: rgba(0, 0, 0, .65); }
         .rpi-order-details .rpi-image-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
@@ -114,7 +149,10 @@
         <button id="rpi-retry" type="button" class="btn btn-outline-dark btn-sm ms-2">Retry</button>
     </div>
     <div id="rpi-table-region" aria-busy="false">
-        <table id="rpi-fulfillments" aria-label="Order fulfillment details" aria-describedby="rpi-data-notes" class="table table-bordered table-striped table-hover table-vcenter table-condensed js-dataTable-full">
+        {{-- "table-sm" = Bootstrap 5's compact table (small cell padding). It
+             replaces "table-condensed", the old Bootstrap 3 name that does
+             nothing in the Bootstrap 5 these pages load. --}}
+        <table id="rpi-fulfillments" aria-label="Order fulfillment details" aria-describedby="rpi-data-notes" class="table table-bordered table-striped table-hover table-vcenter table-sm js-dataTable-full">
             <thead>
                 {{-- Column order = the client's list. The JS "columns" setting
                      below must keep exactly the same order. --}}
@@ -380,11 +418,15 @@
                 },
                 // Same order as the <th> headers above. The column positions
                 // (0-5) are also what the server's sort map expects.
+                // className = CSS classes DataTables puts on that column's header
+                // AND body cells (styled in the <style> block at the top):
+                // rpi-col-order = right-aligned and pinned left on phones,
+                // rpi-col-date = centered. Location and images stay left-aligned.
                 columns: [
-                    { data: 'order_number', render: renderOrder },
+                    { data: 'order_number', render: renderOrder, className: 'rpi-col-order' },
                     { data: 'location', render: renderScalar },
-                    { data: 'scheduled_pickup_date', render: renderScalar },
-                    { data: 'qr_code_scanned_at', render: renderScalar },
+                    { data: 'scheduled_pickup_date', render: renderScalar, className: 'rpi-col-date' },
+                    { data: 'qr_code_scanned_at', render: renderScalar, className: 'rpi-col-date' },
                     { data: 'before_images', render: function (values, type, row) { return renderList(values, type, 'Before', row.before_image_urls, row.order_number); }, orderable: false },
                     { data: 'after_images', render: function (values, type, row) { return renderList(values, type, 'After', row.after_image_urls, row.order_number); }, orderable: false }
                 ],
