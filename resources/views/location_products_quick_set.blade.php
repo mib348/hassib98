@@ -76,6 +76,8 @@
             <table class="table table-bordered table-striped table-hover align-middle mb-0">
                 <thead>
                     <tr>
+                        {{-- Running row number (1, 2, 3 ...) so locations are easy to count and refer to --}}
+                        <th>#</th>
                         <th>Location</th>
                         <th>{{ $todayDate }} Immediate Inventory</th>
                         <th class="text-end">Action</th>
@@ -84,6 +86,8 @@
                 <tbody id="quick_set_rows">
                     @forelse($rows as $row)
                         <tr>
+                            {{-- $loop->iteration is Blade's own row counter and starts at 1 --}}
+                            <td>{{ $loop->iteration }}</td>
                             <td>{{ $row['location'] }}</td>
                             <td>
                                 <button
@@ -107,7 +111,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="3" class="text-center text-muted py-4">No quick-set locations are available.</td>
+                            <td colspan="4" class="text-center text-muted py-4">No quick-set locations are available.</td>
                         </tr>
                     @endforelse
                 </tbody>
@@ -221,21 +225,24 @@
 
             // Rebuild the table after every delete so the UI always reflects the
             // server's current totals and stays safe for repeated top-to-bottom use.
+            // The "#" column is drawn here too, otherwise the numbers would vanish
+            // after the first delete. "index" starts at 0, so we add 1.
             function renderRows(rows) {
                 const $tbody = $('#quick_set_rows');
                 currentRows = Array.isArray(rows) ? rows : [];
 
                 if (currentRows.length === 0) {
-                    $tbody.html('<tr><td colspan="3" class="text-center text-muted py-4">No quick-set locations are available.</td></tr>');
+                    $tbody.html('<tr><td colspan="4" class="text-center text-muted py-4">No quick-set locations are available.</td></tr>');
                     return;
                 }
 
-                const html = currentRows.map(function (row) {
+                const html = currentRows.map(function (row, index) {
                     const safeLocation = escapeHtml(row.location);
                     const totalQuantity = Number(row.total_quantity || 0);
 
                     return `
                         <tr>
+                            <td>${index + 1}</td>
                             <td>${safeLocation}</td>
                             <td>
                                 <button
