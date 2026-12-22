@@ -38,5 +38,20 @@ return [
         'MAILCHIMP_CAMPAIGN_ID' => env('MAILCHIMP_CAMPAIGN_ID'),
     ],
 
+    /*
+    | Raspberry Pi fridge photos ("Image before" / "Image after" on the RPi
+    | admin page). The fridges upload every photo to this private Amazon S3
+    | bucket (run by the fridge developer). The page never stores photos:
+    | each "View" click makes the server fetch that order's photo from S3 and
+    | pass it on to the popup. All values come from .env, so the access key
+    | is never in the code.
+    */
+    'rpi_photos' => [
+        'key' => env('RPI_PHOTOS_AWS_ACCESS_KEY_ID'),
+        'secret' => env('RPI_PHOTOS_AWS_SECRET_ACCESS_KEY'),
+        'region' => env('RPI_PHOTOS_AWS_REGION'),
+        'bucket' => env('RPI_PHOTOS_S3_BUCKET'),
+    ],
+
 
 ];

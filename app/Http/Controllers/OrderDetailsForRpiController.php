@@ -8,9 +8,14 @@ use App\Models\Stores;
 use App\Models\User;
 use Carbon\Carbon;
 use Carbon\Exceptions\InvalidFormatException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response as S3Response;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Osiset\ShopifyApp\Exceptions\InvalidShopDomainException;
 
@@ -30,6 +35,12 @@ use Osiset\ShopifyApp\Exceptions\InvalidShopDomainException;
 
 class OrderDetailsForRpiController extends Controller
 {
+    // Fridge photos in the popup are sent as a smaller copy: at most this many
+    // pixels on the longest side, saved as a JPEG of this quality (the same
+    // size and quality the drivers' photos use). See smallerPhoto().
+    private const PHOTO_MAX_SIDE = 1280;
+    private const PHOTO_JPEG_QUALITY = 75;
+
     /**
      * Resource index — disabled, just like KitchenController.
      * All web access goes through display($uuid) instead.
@@ -102,6 +113,12 @@ class OrderDetailsForRpiController extends Controller
         // below continues to read/write its original RPI table without changes.
         if (request()->has('draw')) {
             return $this->fulfillmentPage(request(), $arrLocations->pluck('name')->all());
+        }
+        // A "View" click in the Image before / Image after columns asks this
+        // same, authorized URL for one photo (photo_stage=pre|post). It gets
+        // the photo itself (or a small JSON "no photo" answer), never the page.
+        if (request()->has('photo_stage')) {
+            return $this->photoImage(request(), $arrLocations->pluck('name')->all());
         }
 
         return view('order_details_for_rpi', ['title' => $title]);
@@ -411,6 +428,260 @@ class OrderDetailsForRpiController extends Controller
         } catch (InvalidFormatException) {
             return (string) $recordedAt;
         }
+    }
+
+    /**
+     * The photo for one "View" click in the Image before / Image after columns.
+     *
+     * WHERE THE PHOTOS ARE: each fridge (Raspberry Pi) uploads its photos to a
+     * private Amazon S3 bucket run by the fridge developer, named
+     * "<location>/<stage>_<order number>_<YYYYMMDDHHMMSS>.jpg", for example
+     * "Alphasights 20457/pre_97531_20261216124730.jpg". Stage "pre" = photo
+     * before the pickup, "post" = after it; the 14 digits are the time on the
+     * fridge's clock when the photo was taken.
+     *
+     * WHAT HAPPENS (only on a click, nothing is pre-loaded):
+     * 1. Only an order this page itself lists (same locations as the table)
+     *    is accepted, so the address cannot be used to look at other fridges.
+     * 2. S3 is asked for that order's photos of this stage, and the newest one
+     *    is taken (the names end in the photo time, so the highest is newest).
+     *    A name must start with "<location>/<stage>_<order number>_": the "_"
+     *    after the number means order 8273 can never get order 82735's photo.
+     * 3. THIS server downloads the photo and sends it on, so the browser never
+     *    has to reach Amazon itself. A camera photo is about 2.5 MB (2592x1944),
+     *    so by default a smaller copy (see smallerPhoto(), about 10x smaller)
+     *    is sent, which opens quickly. With photo_original=1 the untouched
+     *    camera photo is sent ("Open original size" button in the popup).
+     *    The X-Photo-Taken header carries the photo time for the caption.
+     *
+     * Answers: 200 the JPEG; 404 no photo (or order not listed here); 422
+     * invalid values; 503 the RPI_PHOTOS_* .env settings are missing; 502 S3
+     * could not be reached or refused the request.
+     */
+    private function photoImage(Request $request, array $locationNames)
+    {
+        $input = $request->validate([
+            'photo_stage' => 'required|in:pre,post',
+            'photo_order' => 'required|integer|min:1',
+            'photo_location' => 'required|string|max:128',
+            'photo_original' => 'sometimes|boolean',
+        ]);
+        // The location's exact spelling comes from the stored row (the fridge
+        // reported it), because S3 folder names are case-sensitive.
+        $location = DB::table('fulfillments')
+            ->whereIn('location', $locationNames)
+            ->where('location', $input['photo_location'])
+            ->where('order', $input['photo_order'])
+            ->value('location');
+        if ($location === null) {
+            return response()->json(['message' => 'No photo available.'], 404);
+        }
+
+        $s3 = config('services.rpi_photos');
+        if (empty($s3['key']) || empty($s3['secret']) || empty($s3['region']) || empty($s3['bucket'])) {
+            Log::warning('RPI photos: the RPI_PHOTOS_* S3 settings are missing in .env.');
+
+            return response()->json(['message' => 'Photo storage is not configured.'], 503);
+        }
+
+        $prefix = $location.'/'.$input['photo_stage'].'_'.(int) $input['photo_order'].'_';
+        $key = null;
+        $download = null;
+        try {
+            $keys = $this->s3PhotoKeys($s3, $prefix);
+            if ($keys === []) {
+                return response()->json(['message' => 'No photo available.'], 404);
+            }
+            if ($keys !== null) {
+                $key = max($keys);
+                $download = $this->s3Get($s3, '/'.$key);
+            }
+        } catch (ConnectionException) {
+            $download = null;
+        }
+        if ($download === null || ! $download->successful()) {
+            // Never log the access key or a signature, only what was looked up.
+            Log::warning('RPI photos: S3 could not be reached or refused the request.', ['prefix' => $prefix]);
+
+            return response()->json(['message' => 'Photo storage could not be reached.'], 502);
+        }
+
+        $photo = $request->boolean('photo_original') ? $download->body() : $this->smallerPhoto($download->body());
+        // Private browser cache for 10 minutes: reopening the same photo is
+        // instant, and nothing is kept on this server.
+        $headers = ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=600'];
+        // "...20260929144952.jpg" -> "2026-09-29 14:49:52" (the fridge's clock).
+        if (preg_match('/(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})\.jpe?g\z/i', $key, $time)) {
+            $headers['X-Photo-Taken'] = "{$time[1]}-{$time[2]}-{$time[3]} {$time[4]}:{$time[5]}:{$time[6]}";
+        }
+
+        return response($photo, 200, $headers);
+    }
+
+    /**
+     * Names ("keys") of the .jpg/.jpeg photos in the bucket that start with
+     * $prefix, or null when S3 refuses or fails (e.g. 403 wrong access key).
+     * This is S3's "ListObjectsV2" call, the same one the fridge developer's
+     * Python sample uses. One call returns up to 1000 names, far more than
+     * one order ever has.
+     */
+    private function s3PhotoKeys(array $s3, string $prefix): ?array
+    {
+        $response = $this->s3Get($s3, '/', ['list-type' => '2', 'max-keys' => '1000', 'prefix' => $prefix]);
+        if (! $response->successful()) {
+            return null;
+        }
+        $list = simplexml_load_string($response->body(), 'SimpleXMLElement', LIBXML_NONET);
+        if ($list === false) {
+            return null;
+        }
+
+        $keys = [];
+        foreach ($list->Contents as $object) {
+            $key = (string) $object->Key;
+            // S3 already returns only names with this prefix; checking it here
+            // too keeps the rule visible in this code: only this exact order's
+            // (and stage's and fridge's) .jpg/.jpeg photos are ever used.
+            if (str_starts_with($key, $prefix) && preg_match('/\.jpe?g\z/i', $key)) {
+                $keys[] = $key;
+            }
+        }
+
+        return $keys;
+    }
+
+    /**
+     * One signed GET request to the bucket: a photo list (path "/" plus the
+     * list query) or one photo download (path "/<photo name>"). Up to 3
+     * tries, 300 ms apart, but only when the connection drops or S3 has a
+     * temporary server error (5xx), like the AWS SDK's own retries; a refusal
+     * (e.g. 403 wrong key) is returned at once. Throws ConnectionException
+     * when every try lost the connection.
+     */
+    private function s3Get(array $s3, string $path, array $query = []): S3Response
+    {
+        $host = $this->s3Host($s3);
+        $amzDate = Carbon::now('UTC')->format('Ymd\THis\Z');
+        // A GET request has no body; S3 wants the SHA-256 of that empty body.
+        $payloadHash = hash('sha256', '');
+        $headers = ['x-amz-content-sha256' => $payloadHash, 'x-amz-date' => $amzDate];
+        $signature = $this->s3Signature($s3['secret'], $s3['region'], $amzDate, $host, $path, $query, $headers, $payloadHash);
+
+        // The path and query are passed already encoded, exactly as signed.
+        return Http::connectTimeout(5)->timeout(30)
+            ->retry(3, 300, fn ($exception) => $exception instanceof ConnectionException
+                || ($exception instanceof RequestException && $exception->response->serverError()), throw: false)
+            ->withHeaders($headers + [
+                'Authorization' => 'AWS4-HMAC-SHA256 Credential='.$s3['key'].'/'.substr($amzDate, 0, 8).'/'.$s3['region']
+                    .'/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature='.$signature,
+            ])->get('https://'.$host.$this->s3CanonicalPath($path).($query === [] ? '' : '?'.$this->s3CanonicalQuery($query)));
+    }
+
+    /**
+     * A smaller copy of a camera photo for the popup: at most PHOTO_MAX_SIDE
+     * pixels on its longest side, saved as a JPEG of PHOTO_JPEG_QUALITY. It is
+     * built the same way as the drivers' photos (DriverController::
+     * optimizeDriverImage), kept here so this page does not depend on the
+     * drivers page. A photo that is already small is never enlarged; if PHP's
+     * GD image functions are missing or the photo cannot be read, the
+     * original is sent unchanged.
+     */
+    private function smallerPhoto(string $photo): string
+    {
+        $source = function_exists('imagecreatefromstring') ? @imagecreatefromstring($photo) : false;
+        if (! $source) {
+            return $photo;
+        }
+        $width = imagesx($source);
+        $height = imagesy($source);
+        $scale = self::PHOTO_MAX_SIDE / max($width, $height);
+        if ($scale >= 1) {
+            return $photo;
+        }
+        $smaller = imagescale($source, max(1, (int) round($width * $scale)), max(1, (int) round($height * $scale)), IMG_BICUBIC);
+        if (! $smaller) {
+            return $photo;
+        }
+        ob_start();
+        $saved = imagejpeg($smaller, null, self::PHOTO_JPEG_QUALITY);
+        $bytes = ob_get_clean();
+
+        return $saved && $bytes !== '' ? $bytes : $photo;
+    }
+
+    /**
+     * The bucket's address on its REGIONAL S3 host. (On the global host
+     * bucket.s3.amazonaws.com, S3 sends signed requests to us-east-1, which
+     * rejects them, as the fridge developer's sample notes.)
+     */
+    private function s3Host(array $s3): string
+    {
+        return $s3['bucket'].'.s3.'.$s3['region'].'.amazonaws.com';
+    }
+
+    /**
+     * A photo name as an address path: every part is %-encoded once (a space
+     * becomes %20) and the "/" between folder and file stays as it is.
+     */
+    private function s3CanonicalPath(string $path): string
+    {
+        return implode('/', array_map('rawurlencode', explode('/', $path)));
+    }
+
+    /**
+     * Query string in AWS's exact signing format: names sorted, names and
+     * values %-encoded (RFC 3986: a space is %20, never "+").
+     */
+    private function s3CanonicalQuery(array $query): string
+    {
+        ksort($query, SORT_STRING);
+
+        return implode('&', array_map(fn ($name, $value) => rawurlencode($name).'='.rawurlencode((string) $value), array_keys($query), $query));
+    }
+
+    /**
+     * AWS "Signature Version 4" for one GET request to S3. This is what the
+     * AWS SDK does internally, written out here so the app needs no extra
+     * package: S3 recalculates the same signature with its copy of the
+     * secret key and only answers when both match.
+     *
+     * 1. "Canonical request": the request written in AWS's fixed format.
+     * 2. "String to sign": its SHA-256 plus the time and the scope
+     *    (date/region/s3/aws4_request).
+     * 3. Signing key: the secret key HMAC-chained with date, region, service.
+     * 4. Signature = HMAC-SHA256(signing key, string to sign), as hex.
+     */
+    private function s3Signature(string $secret, string $region, string $amzDate, string $host, string $path, array $query, array $headers, string $payloadHash): string
+    {
+        // Signed headers: lowercase names, sorted, always including the host.
+        $headers['host'] = $host;
+        ksort($headers, SORT_STRING);
+        $canonicalHeaders = '';
+        foreach ($headers as $name => $value) {
+            $canonicalHeaders .= $name.':'.trim($value)."\n";
+        }
+        $canonicalRequest = implode("\n", [
+            'GET',
+            $this->s3CanonicalPath($path),
+            $this->s3CanonicalQuery($query),
+            $canonicalHeaders,
+            implode(';', array_keys($headers)),
+            $payloadHash,
+        ]);
+
+        $date = substr($amzDate, 0, 8);
+        $stringToSign = implode("\n", [
+            'AWS4-HMAC-SHA256',
+            $amzDate,
+            $date.'/'.$region.'/s3/aws4_request',
+            hash('sha256', $canonicalRequest),
+        ]);
+        $signingKey = 'AWS4'.$secret;
+        foreach ([$date, $region, 's3', 'aws4_request'] as $part) {
+            $signingKey = hash_hmac('sha256', $part, $signingKey, true);
+        }
+
+        return hash_hmac('sha256', $stringToSign, $signingKey);
     }
 
     /*

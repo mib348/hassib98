@@ -11,6 +11,8 @@
 |
 | Uses jQuery DataTable for pagination, sorting, and search.
 | Only the current table page refreshes every 60 seconds, preserving search and page.
+| "View" in Image before / Image after loads the fridge's photo only when
+| clicked (see OrderDetailsForRpiController::photoImage).
 |
 --}}
 
@@ -85,9 +87,16 @@
         .rpi-order-details .rpi-image-reference { min-height: 24px; padding: 0; border: 0; vertical-align: baseline; text-align: left; white-space: nowrap; }
         .rpi-order-details .rpi-image-dialog { width: min(56rem, calc(100vw - 2rem)); max-width: calc(100vw - 2rem); max-height: calc(100vh - 2rem); max-height: calc(100dvh - 2rem); padding: 1rem; border: 1px solid #6c757d; border-radius: .5rem; overflow: auto; }
         .rpi-order-details .rpi-image-dialog::backdrop { background: rgba(0, 0, 0, .65); }
-        .rpi-order-details .rpi-image-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
+        /* Popup top bar: title on the left, buttons on the right. "wrap" lets
+           the buttons move under the title on a narrow phone instead of
+           squeezing it. */
+        .rpi-order-details .rpi-image-dialog-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: 1rem; }
+        .rpi-order-details .rpi-image-dialog-actions { display: flex; gap: .5rem; margin-left: auto; }
         .rpi-order-details .rpi-image-dialog-header h2 { font-size: 1.25rem; margin: 0; }
         .rpi-order-details .rpi-image-dialog-close { min-width: 44px; min-height: 44px; }
+        /* "Open original size" link-button, next to Close: same look and the
+           same comfortable tap size. */
+        .rpi-order-details .rpi-image-original { min-height: 44px; display: inline-flex; align-items: center; }
         .rpi-order-details .rpi-image-dialog img { max-width: 100%; max-height: 65vh; object-fit: contain; }
         .rpi-order-details .rpi-image-caption { overflow-wrap: anywhere; }
     </style>
@@ -141,9 +150,9 @@
     </div>
     <div class="admin-help-row">
         <span class="fw-semibold">RPI details table</span>
-        @include('partials.admin_help_tooltip', ['text' => 'Search by order number, location or scheduled pickup date. The table starts with the latest scheduled pickup date, then the highest order number, and refreshes every 60 seconds while keeping your search and page. Order numbers open the order in Shopify in a new tab. Click View to open the before or after image here on the page. No image means the fridge did not send an image for that order.'])
+        @include('partials.admin_help_tooltip', ['text' => 'Search by order number, location or scheduled pickup date. The table starts with the latest scheduled pickup date, then the highest order number, and refreshes every 60 seconds while keeping your search and page. Order numbers open the order in Shopify in a new tab. Click View to load the before or after photo from the fridges\' photo storage and show it here on the page; this can take a few seconds. If the fridge saved no photo for that order, the popup says so. In the popup, Open original size opens the full-size camera photo in a new tab.'])
     </div>
-    <p id="rpi-data-notes" class="small text-muted mb-2">QR code scan times are shown in {{ $scanTimezone }} time. Click View to open an image here on the page.</p>
+    <p id="rpi-data-notes" class="small text-muted mb-2">QR code scan times are shown in {{ $scanTimezone }} time. Click View to load a photo here on the page (this can take a few seconds).</p>
     <div id="rpi-load-error" class="alert alert-warning" role="alert" hidden>
         <span>Unable to load fulfillment records. Please retry.</span>
         <button id="rpi-retry" type="button" class="btn btn-outline-dark btn-sm ms-2">Retry</button>
@@ -175,7 +184,13 @@
     <dialog id="rpi-image-dialog" class="rpi-image-dialog" aria-labelledby="rpi-image-title" aria-describedby="rpi-image-caption">
         <div class="rpi-image-dialog-header">
             <h2 id="rpi-image-title">Image preview</h2>
-            <button id="rpi-image-close" type="button" class="btn btn-outline-secondary rpi-image-dialog-close" autofocus>Close</button>
+            {{-- Top-right buttons. "Open original size" is shown once a fridge
+                 photo has loaded: it opens the full-size camera photo (about
+                 2.5 MB) in a new tab, where it can be zoomed. --}}
+            <div class="rpi-image-dialog-actions">
+                <a id="rpi-image-original" class="btn btn-outline-secondary rpi-image-original" target="_blank" rel="noopener" aria-label="Open the original size photo in a new tab" hidden>Open original size</a>
+                <button id="rpi-image-close" type="button" class="btn btn-outline-secondary rpi-image-dialog-close" autofocus>Close</button>
+            </div>
         </div>
         <p id="rpi-image-status" role="status" aria-live="polite"></p>
         <div class="text-center">
@@ -208,6 +223,9 @@
             const imageStatus = document.getElementById('rpi-image-status');
             const imagePreview = document.getElementById('rpi-image-preview');
             const imageClose = document.getElementById('rpi-image-close');
+            const imageOriginal = document.getElementById('rpi-image-original');
+            // Browser-memory address of the fridge photo on show (freed on close).
+            let imageObjectUrl = null;
             let activeRequest = null;
             let requestSequence = 0;
             let imageSequence = 0;
@@ -271,13 +289,38 @@
                 return link.outerHTML;
             }
 
+            // One "View" link-button with the settings every image link shares
+            // (look, accessible name, popup title data). The caller adds what
+            // the click needs: a stored file (older records) or the stage and
+            // location to look the photo up in the fridges' photo storage.
+            function imageButton(text, imageLabel, ariaSuffix, orderNumber) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'btn btn-link rpi-image-reference';
+                button.textContent = text;
+                button.setAttribute('aria-label', 'View ' + imageLabel.toLowerCase() + ' image' + ariaSuffix);
+                button.dataset.imageLabel = imageLabel;
+                button.dataset.orderNumber = orderNumber === null || orderNumber === undefined ? '' : String(orderNumber);
+                button.setAttribute('aria-haspopup', 'dialog');
+                return button;
+            }
+
             // imageLabel ("Before"/"After") turns the list into image links;
-            // orderNumber is only used to title the popup ("... order 97657").
-            function renderList(values, type, imageLabel, imageUrls, orderNumber) {
+            // orderNumber titles the popup ("... order 97657") and, together
+            // with location, finds the photo in the fridges' photo storage.
+            function renderList(values, type, imageLabel, imageUrls, orderNumber, location) {
                 if (!Array.isArray(values) || values.length === 0) {
-                    // An image column says "No image" so an empty cell is never
-                    // mistaken for a loading problem: the fridge sent no image.
                     if (typeof imageLabel === 'string' && type === 'display') {
+                        // No stored file name (every current fridge): the photo,
+                        // if there is one, is in the fridges' photo storage.
+                        // "View" asks the server for it only when clicked.
+                        // Stage "pre" = before the pickup, "post" = after it.
+                        if (orderNumber !== null && orderNumber !== undefined && orderNumber !== '' && typeof location === 'string' && location !== '') {
+                            const button = imageButton('View', imageLabel, '', orderNumber);
+                            button.dataset.photoStage = imageLabel === 'Before' ? 'pre' : 'post';
+                            button.dataset.location = location;
+                            return button.outerHTML;
+                        }
                         const noImage = document.createElement('span');
                         noImage.className = 'text-muted';
                         noImage.textContent = 'No image';
@@ -294,25 +337,17 @@
                 values.forEach(function (value, index) {
                     const item = document.createElement('li');
                     if (typeof imageLabel === 'string') {
-                        // Keep references as button data, not image src, so no
-                        // image is downloaded until the admin clicks "View".
-                        const button = document.createElement('button');
-                        button.type = 'button';
-                        button.className = 'btn btn-link rpi-image-reference';
-                        // The link just says "View" (numbered when the fridge sent
-                        // several images, e.g. one per scan). The raw file name or
-                        // URL is kept in data-image-reference and shown as the
-                        // caption inside the popup.
+                        // Older records (2024) store each photo's file name. Keep
+                        // it as button data, not image src, so nothing downloads
+                        // until the admin clicks "View" (numbered when the fridge
+                        // sent several, one per opening). The file name is shown
+                        // as the caption inside the popup.
                         const number = values.length > 1 ? ' ' + (index + 1) : '';
-                        button.textContent = 'View' + number;
-                        button.setAttribute('aria-label', 'View ' + imageLabel.toLowerCase() + ' image' + number);
+                        const button = imageButton('View' + number, imageLabel, number, orderNumber);
                         button.dataset.imageReference = String(value);
                         // URL positions map to references within this one field.
                         // Before/after lists remain independent, not paired events.
                         button.dataset.imageUrl = Array.isArray(imageUrls) ? (previewUrl(imageUrls[index]) || '') : '';
-                        button.dataset.imageLabel = imageLabel;
-                        button.dataset.orderNumber = orderNumber === null || orderNumber === undefined ? '' : String(orderNumber);
-                        button.setAttribute('aria-haspopup', 'dialog');
                         item.appendChild(button);
                     } else {
                         item.textContent = String(value);
@@ -330,34 +365,24 @@
                 imagePreview.onerror = null;
                 imagePreview.removeAttribute('src');
                 imagePreview.hidden = true;
+                // Free the memory of the previous fridge photo and hide its
+                // "Open original size" button until a new photo has loaded.
+                if (imageObjectUrl) {
+                    URL.revokeObjectURL(imageObjectUrl);
+                    imageObjectUrl = null;
+                }
+                imageOriginal.hidden = true;
+                imageOriginal.removeAttribute('href');
                 imageStatus.hidden = false;
                 imageStatus.textContent = '';
                 imageDialog.setAttribute('aria-busy', 'false');
             }
 
-            tableRegion.addEventListener('click', function (event) {
-                const button = event.target.closest('.rpi-image-reference');
-                if (!button) {
-                    return;
-                }
-                resetImagePreview();
-                imageTrigger = button;
-                const reference = button.dataset.imageReference;
-                // Popup title names the column and the order, e.g.
-                // "Image before – order 97657", so it is clear which photo is open.
-                imageTitle.textContent = 'Image ' + button.dataset.imageLabel.toLowerCase()
-                    + (button.dataset.orderNumber ? ' – order ' + button.dataset.orderNumber : '');
-                imageCaption.textContent = reference;
-                imageDialog.showModal();
-                imageClose.focus();
-
-                const url = previewUrl(button.dataset.imageUrl);
-                if (!url) {
-                    imageStatus.textContent = 'Preview unavailable: this reference is not a supported public image path or URL.';
-                    return;
-                }
-
-                const sequence = imageSequence;
+            // Shows one image in the open popup from its web address. "sequence"
+            // is the click this load belongs to: a late answer for an earlier
+            // click (or a closed popup) is ignored. "errorText" (optional)
+            // replaces the default message when the image fails to load.
+            function showImage(url, sequence, errorText) {
                 imageStatus.textContent = 'Loading image…';
                 imageDialog.setAttribute('aria-busy', 'true');
                 imagePreview.onload = function () {
@@ -369,7 +394,7 @@
                 };
                 imagePreview.onerror = function () {
                     if (sequence === imageSequence && imageDialog.open) {
-                        imageStatus.textContent = 'Unable to load this image. The reference may be unavailable.';
+                        imageStatus.textContent = errorText || 'Unable to load this image. The reference may be unavailable.';
                         imageDialog.setAttribute('aria-busy', 'false');
                     }
                 };
@@ -377,6 +402,105 @@
                 // disclose the admin page URL to the image host as a referrer.
                 imagePreview.referrerPolicy = 'no-referrer';
                 imagePreview.src = url;
+            }
+
+            // Current fridges: asks this page's own address (same access checks
+            // as the table) for the photo. The server finds it in the fridges'
+            // photo storage and sends the photo itself as a smaller copy that
+            // opens quickly; the browser never has to reach the storage.
+            // 404 = no photo was saved for this order.
+            function loadStoredPhoto(button, sequence) {
+                // Shown when the lookup OR the photo download fails (e.g. a
+                // dropped connection). The photo itself is fine: a new View
+                // click asks for it again, so trying again usually works.
+                const retryText = 'Could not load the photo right now. Please close this and click View again.';
+                const address = new URL(window.location.href);
+                address.hash = '';
+                address.searchParams.set('photo_stage', button.dataset.photoStage);
+                address.searchParams.set('photo_order', button.dataset.orderNumber);
+                address.searchParams.set('photo_location', button.dataset.location);
+                imageStatus.textContent = 'Loading photo… this can take a few seconds.';
+                imageDialog.setAttribute('aria-busy', 'true');
+                // The browser may reuse an answer for 10 minutes (the server
+                // allows it), so reopening the same photo is instant.
+                fetch(address.href, {
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    credentials: 'same-origin'
+                }).then(function (response) {
+                    if (response.status === 404) {
+                        return null;
+                    }
+                    if (!response.ok) {
+                        throw new Error('Photo request failed: ' + response.status);
+                    }
+                    // X-Photo-Taken = the photo time from its name (fridge clock).
+                    return response.blob().then(function (photo) {
+                        return { photo: photo, taken: response.headers.get('X-Photo-Taken') || '' };
+                    });
+                }).then(function (result) {
+                    if (sequence !== imageSequence || !imageDialog.open) {
+                        return;
+                    }
+                    if (!result) {
+                        imageStatus.textContent = 'No photo available for this order.';
+                        imageDialog.setAttribute('aria-busy', 'false');
+                        return;
+                    }
+                    if (result.photo.type.indexOf('image/') !== 0) {
+                        throw new Error('The answer is not an image.');
+                    }
+                    // Caption: which order, fridge, stage and moment this photo
+                    // is, so it is clear it belongs to the order in the title.
+                    imageCaption.textContent = 'Order ' + button.dataset.orderNumber + ' · ' + button.dataset.location
+                        + ' · ' + (button.dataset.photoStage === 'pre' ? 'before' : 'after') + ' pickup'
+                        + (result.taken ? ' · photo taken ' + result.taken : '');
+                    // "Open original size": the same address plus
+                    // photo_original=1 sends the untouched camera photo,
+                    // opened in a new tab where it can be zoomed.
+                    const original = new URL(address.href);
+                    original.searchParams.set('photo_original', '1');
+                    imageOriginal.href = original.href;
+                    imageOriginal.hidden = false;
+                    // The received photo is shown from browser memory.
+                    imageObjectUrl = URL.createObjectURL(result.photo);
+                    showImage(imageObjectUrl, sequence, retryText);
+                }).catch(function () {
+                    // Never show server text; a fixed, clear message instead.
+                    if (sequence === imageSequence && imageDialog.open) {
+                        imageStatus.textContent = retryText;
+                        imageDialog.setAttribute('aria-busy', 'false');
+                    }
+                });
+            }
+
+            tableRegion.addEventListener('click', function (event) {
+                const button = event.target.closest('.rpi-image-reference');
+                if (!button) {
+                    return;
+                }
+                resetImagePreview();
+                imageTrigger = button;
+                // Popup title names the column and the order, e.g.
+                // "Image before – order 97657", so it is clear which photo is open.
+                imageTitle.textContent = 'Image ' + button.dataset.imageLabel.toLowerCase()
+                    + (button.dataset.orderNumber ? ' – order ' + button.dataset.orderNumber : '');
+                // Older records show their stored file name as the caption; for
+                // current fridges the server's answer fills in the photo's name.
+                imageCaption.textContent = button.dataset.imageReference || '';
+                imageDialog.showModal();
+                imageClose.focus();
+                const sequence = imageSequence;
+
+                if (button.dataset.photoStage) {
+                    loadStoredPhoto(button, sequence);
+                    return;
+                }
+                const url = previewUrl(button.dataset.imageUrl);
+                if (!url) {
+                    imageStatus.textContent = 'Preview unavailable: this reference is not a supported public image path or URL.';
+                    return;
+                }
+                showImage(url, sequence);
             });
 
             imageClose.addEventListener('click', function () {
@@ -427,8 +551,8 @@
                     { data: 'location', render: renderScalar },
                     { data: 'scheduled_pickup_date', render: renderScalar, className: 'rpi-col-date' },
                     { data: 'qr_code_scanned_at', render: renderScalar, className: 'rpi-col-date' },
-                    { data: 'before_images', render: function (values, type, row) { return renderList(values, type, 'Before', row.before_image_urls, row.order_number); }, orderable: false },
-                    { data: 'after_images', render: function (values, type, row) { return renderList(values, type, 'After', row.after_image_urls, row.order_number); }, orderable: false }
+                    { data: 'before_images', render: function (values, type, row) { return renderList(values, type, 'Before', row.before_image_urls, row.order_number, row.location); }, orderable: false },
+                    { data: 'after_images', render: function (values, type, row) { return renderList(values, type, 'After', row.after_image_urls, row.order_number, row.location); }, orderable: false }
                 ],
                 ajax: function (parameters, callback) {
                     const sequence = ++requestSequence;
