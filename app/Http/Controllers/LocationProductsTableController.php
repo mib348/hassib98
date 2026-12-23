@@ -88,15 +88,17 @@ class LocationProductsTableController extends Controller
         $locations = $this->getQuickSetLocationsQuery()->get(['name']);
 
         return view('location_products_quick_set', [
-            'rows' => $this->buildQuickSetRows($locations, $todayContext['day'], $todayContext['date']),
+            'rows' => $this->buildQuickSetRowsWithYesterday($locations, $todayContext),
             'todayDate' => $todayContext['date'],
             'todayDay' => $todayContext['day'],
+            'yesterdayDate' => $this->getYesterdayDate($todayContext),
         ]);
     }
 
     /**
-     * Delete only today's immediate inventory for one quick-set location or for
-     * every quick-set location when no location is supplied.
+     * Delete only today's OR only yesterday's immediate inventory for one quick-set
+     * location, or for every quick-set location when no location is supplied.
+     * "inventory_day" picks the day; without it the action means today, as before.
      *
      * We do not reuse store() here because store() replaces the full location
      * schedule for the inventory type, which would wipe other weekdays too.
@@ -105,9 +107,17 @@ class LocationProductsTableController extends Controller
     {
         $validated = $request->validate([
             'location' => ['nullable', 'string'],
+            'inventory_day' => ['nullable', 'in:today,yesterday'],
         ]);
 
         $todayContext = $this->getTodayContext();
+        $yesterdayDate = $this->getYesterdayDate($todayContext);
+
+        // Everything below works on this ONE date, so the other day is never touched.
+        $inventoryDay = $validated['inventory_day'] ?? 'today';
+        $isYesterday = $inventoryDay === 'yesterday';
+        $targetDate = $isYesterday ? $yesterdayDate : $todayContext['date'];
+
         $locationsQuery = $this->getQuickSetLocationsQuery();
 
         if (!empty($validated['location'])) {
@@ -126,7 +136,8 @@ class LocationProductsTableController extends Controller
         $affectedProductIds = LocationProductsTable::query()
             ->whereIn('location', $locationNames)
             ->where('inventory_type', 'immediate')
-            ->where('day', $todayContext['day'])
+            // Yesterday: check products of every weekday, see buildQuickSetRows() for the reason.
+            ->when(!$isYesterday, fn ($query) => $query->where('day', $todayContext['day']))
             ->pluck('product_id')
             ->unique()
             ->values()
@@ -135,36 +146,37 @@ class LocationProductsTableController extends Controller
         if (!empty($affectedProductIds)) {
             try {
                 // location_products_tables is the normal weekday schedule. Quick Set
-                // only removes today's live Shopify entries so next week stays normal.
+                // only removes the live Shopify entries of the chosen date (today or
+                // yesterday) so next week stays normal.
                 $this->syncImmediateInventoryRemovalForToday(
                     $locationNames,
-                    $todayContext['date'],
+                    $targetDate,
                     $affectedProductIds
                 );
             } catch (\Throwable $exception) {
-                Log::error('Error resetting today immediate inventory: ' . $exception->getMessage(), [
+                Log::error("Error resetting {$inventoryDay} immediate inventory: " . $exception->getMessage(), [
                     'location' => $validated['location'] ?? null,
-                    'date' => $todayContext['date'],
-                    'day' => $todayContext['day'],
+                    'date' => $targetDate,
                 ]);
 
                 return response()->json([
-                    'message' => 'Unable to delete today immediate inventory right now.',
+                    'message' => "Unable to delete {$inventoryDay} immediate inventory right now.",
                 ], 500);
             }
         }
 
         $allQuickSetLocations = $this->getQuickSetLocationsQuery()->get(['name']);
         $message = empty($affectedProductIds)
-            ? 'No immediate inventory was found for the selected quick-set scope today.'
-            : 'Today immediate inventory was deleted successfully.';
+            ? "No immediate inventory was found for the selected quick-set scope {$inventoryDay}."
+            : ucfirst($inventoryDay) . ' immediate inventory was deleted successfully.';
 
         return response()->json([
             'message' => $message,
             'date' => $todayContext['date'],
             'day' => $todayContext['day'],
+            'yesterday_date' => $yesterdayDate,
             'affected_locations' => $locationNames,
-            'rows' => $this->buildQuickSetRows($allQuickSetLocations, $todayContext['day'], $todayContext['date']),
+            'rows' => $this->buildQuickSetRowsWithYesterday($allQuickSetLocations, $todayContext),
         ]);
     }
 
@@ -883,10 +895,32 @@ class LocationProductsTableController extends Controller
     }
 
     /**
-     * Build one row per location so the view always shows the full operational list,
-     * even when a location currently has zero immediate inventory for today.
+     * One row per location holding both days: the normal keys are today's stock, the
+     * "yesterday_" keys are the leftovers the storefront still sells as yesterday's items.
      */
-    protected function buildQuickSetRows($locations, string $day, ?string $todayDate = null): array
+    protected function buildQuickSetRowsWithYesterday($locations, array $todayContext): array
+    {
+        $todayRows = $this->buildQuickSetRows($locations, $todayContext['day'], $todayContext['date']);
+
+        // null = products of every weekday, see buildQuickSetRows() for the reason.
+        $yesterdayRows = collect($this->buildQuickSetRows($locations, null, $this->getYesterdayDate($todayContext)))
+            ->keyBy('location');
+
+        return array_map(fn ($row) => $row + [
+            'yesterday_total_quantity' => $yesterdayRows[$row['location']]['total_quantity'],
+            'yesterday_products' => $yesterdayRows[$row['location']]['products'],
+        ], $todayRows);
+    }
+
+    /**
+     * Build one row per location so the view always shows the full operational list,
+     * even when a location currently has zero immediate inventory for the given date.
+     *
+     * $day limits the lookup to products scheduled on that weekday. Pass null to check the
+     * products of every weekday: yesterday's leftovers stay on sale even if the product was
+     * taken off yesterday's weekday in the schedule this morning, so they must still show up.
+     */
+    protected function buildQuickSetRows($locations, ?string $day, ?string $todayDate = null): array
     {
         $locationNames = collect($locations)->pluck('name')->values()->all();
 
@@ -902,7 +936,7 @@ class LocationProductsTableController extends Controller
         $scheduledProductIds = LocationProductsTable::query()
             ->whereIn('location', $locationNames)
             ->where('inventory_type', 'immediate')
-            ->where('day', $day)
+            ->when($day !== null, fn ($query) => $query->where('day', $day))
             ->pluck('product_id')
             ->filter()
             ->unique()
@@ -1019,6 +1053,16 @@ class LocationProductsTableController extends Controller
             'date' => $nowBerlin->format('d-m-Y'),
             'day' => $nowBerlin->format('l'),
         ];
+    }
+
+    /**
+     * Yesterday's date (dd-mm-YYYY), counted back from the same Berlin "today" the page uses.
+     */
+    protected function getYesterdayDate(array $todayContext): string
+    {
+        return Carbon::createFromFormat('d-m-Y', $todayContext['date'], 'Europe/Berlin')
+            ->subDay()
+            ->format('d-m-Y');
     }
 
     /**

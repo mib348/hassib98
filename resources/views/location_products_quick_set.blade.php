@@ -50,12 +50,12 @@
     <div class="quick-set-summary p-3 p-md-4">
         <div class="admin-help-row">
             <span class="fw-semibold">Page help</span>
-            @include('partials.admin_help_tooltip', ['text' => 'This screen is for fast same-day cleanup of immediate inventory. Use it to inspect today totals by location and remove products or reset a location without editing the full weekday tables.'])
+            @include('partials.admin_help_tooltip', ['text' => 'This screen is for fast same-day cleanup of immediate inventory. Use it to inspect today and yesterday totals by location and remove products or reset a location without editing the full weekday tables.'])
         </div>
         <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-3">
             <div>
-                <h5 class="mb-1 admin-help-label">Today Immediate Inventory
-                    @include('partials.admin_help_tooltip', ['text' => 'The badge totals show only today\'s immediate inventory quantities. Click a badge to inspect the product list behind that total for one location.'])
+                <h5 class="mb-1 admin-help-label">Today and Yesterday Immediate Inventory
+                    @include('partials.admin_help_tooltip', ['text' => 'The badge totals show today\'s immediate inventory and what is left of yesterday\'s, which customers can still buy as yesterday\'s items. Click a badge to inspect the product list behind that total for one location.'])
                 </h5>
                 <p class="text-muted mb-0">
                     Day: <strong id="quick_set_day_label">{{ $todayDay }}</strong>,
@@ -63,11 +63,15 @@
                 </p>
             </div>
 
-            <div class="d-flex align-items-center gap-2">
-                <button type="button" class="btn btn-danger" id="quick_set_delete_all">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <button type="button" class="btn btn-danger quick-set-delete-all-btn" data-day="today">
                     Delete All Today
                 </button>
                 @include('partials.admin_help_tooltip', ['text' => 'Delete every immediate inventory quantity stored for today across all locations shown in this quick-set screen.'])
+                <button type="button" class="btn btn-outline-danger quick-set-delete-all-btn" data-day="yesterday">
+                    Delete All Yesterday
+                </button>
+                @include('partials.admin_help_tooltip', ['text' => 'Delete what is left of yesterday\'s immediate inventory across all locations shown in this quick-set screen, so customers can no longer buy yesterday\'s items. Today\'s inventory stays as it is.'])
                 <div class="spinner-border spinner-border-sm text-danger quick-set-loading" id="quick_set_loading" role="status"></div>
             </div>
         </div>
@@ -79,7 +83,8 @@
                         {{-- Running row number (1, 2, 3 ...) so locations are easy to count and refer to --}}
                         <th>#</th>
                         <th>Location</th>
-                        <th>{{ $todayDate }} Immediate Inventory</th>
+                        <th>Today (<span class="quick-set-today-date">{{ $todayDate }}</span>)</th>
+                        <th>Yesterday (<span class="quick-set-yesterday-date">{{ $yesterdayDate }}</span>)</th>
                         <th class="text-end">Action</th>
                     </tr>
                 </thead>
@@ -89,29 +94,44 @@
                             {{-- $loop->iteration is Blade's own row counter and starts at 1 --}}
                             <td>{{ $loop->iteration }}</td>
                             <td>{{ $row['location'] }}</td>
+                            {{-- One badge per day. data-day tells the click handlers which day is meant --}}
+                            @foreach(['today' => $row['total_quantity'], 'yesterday' => $row['yesterday_total_quantity']] as $inventoryDay => $totalQuantity)
+                                <td>
+                                    <button
+                                        type="button"
+                                        class="border-0 bg-transparent p-0 quick-set-total-btn"
+                                        data-location="{{ $row['location'] }}"
+                                        data-day="{{ $inventoryDay }}"
+                                        aria-label="View {{ $inventoryDay }} immediate inventory products for {{ $row['location'] }}"
+                                    >
+                                        <span class="badge {{ $inventoryDay === 'today' ? 'text-bg-primary' : 'text-bg-secondary' }} quick-set-total">{{ $totalQuantity }}</span>
+                                    </button>
+                                </td>
+                            @endforeach
                             <td>
-                                <button
-                                    type="button"
-                                    class="border-0 bg-transparent p-0 quick-set-total-btn"
-                                    data-location="{{ $row['location'] }}"
-                                    aria-label="View today immediate inventory products for {{ $row['location'] }}"
-                                >
-                                    <span class="badge text-bg-primary quick-set-total">{{ $row['total_quantity'] }}</span>
-                                </button>
-                            </td>
-                            <td class="text-end">
-                                <button
-                                    type="button"
-                                    class="btn btn-danger btn-sm quick-set-delete-btn"
-                                    data-location="{{ $row['location'] }}"
-                                >
-                                    Delete Today
-                                </button>
+                                <div class="d-flex flex-wrap justify-content-end gap-2">
+                                    <button
+                                        type="button"
+                                        class="btn btn-danger btn-sm quick-set-delete-btn"
+                                        data-location="{{ $row['location'] }}"
+                                        data-day="today"
+                                    >
+                                        Delete Today
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="btn btn-outline-danger btn-sm quick-set-delete-btn"
+                                        data-location="{{ $row['location'] }}"
+                                        data-day="yesterday"
+                                    >
+                                        Delete Yesterday
+                                    </button>
+                                </div>
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="4" class="text-center text-muted py-4">No quick-set locations are available.</td>
+                            <td colspan="5" class="text-center text-muted py-4">No quick-set locations are available.</td>
                         </tr>
                     @endforelse
                 </tbody>
@@ -186,15 +206,17 @@
 
             // The modal reads from the latest response payload so the drilldown
             // always matches the badge count shown in the table.
-            function openProductsModal(location) {
+            // "day" is today or yesterday: each day has its own product list in the row.
+            function openProductsModal(location, day) {
                 const row = getRowByLocation(location);
-                const products = row && Array.isArray(row.products) ? row.products : [];
+                const dayProducts = row ? (day === 'yesterday' ? row.yesterday_products : row.products) : [];
+                const products = Array.isArray(dayProducts) ? dayProducts : [];
 
-                $('#quick_set_products_modal_label').text(`${location} Products`);
+                $('#quick_set_products_modal_label').text(`${location} Products (${day})`);
 
                 if (products.length === 0) {
                     $('#quick_set_products_modal_body').html(
-                        '<p class="text-muted mb-0">No immediate inventory products found for this location today.</p>'
+                        `<p class="text-muted mb-0">No immediate inventory products found for this location ${day}.</p>`
                     );
                     $('#quick_set_products_modal').modal('show');
                     return;
@@ -223,6 +245,23 @@
                 $('#quick_set_products_modal').modal('show');
             }
 
+            // One badge cell of the table, the same HTML Blade prints on page load.
+            function buildTotalCell(safeLocation, day, totalQuantity) {
+                return `
+                    <td>
+                        <button
+                            type="button"
+                            class="border-0 bg-transparent p-0 quick-set-total-btn"
+                            data-location="${safeLocation}"
+                            data-day="${day}"
+                            aria-label="View ${day} immediate inventory products for ${safeLocation}"
+                        >
+                            <span class="badge ${day === 'today' ? 'text-bg-primary' : 'text-bg-secondary'} quick-set-total">${Number(totalQuantity || 0)}</span>
+                        </button>
+                    </td>
+                `;
+            }
+
             // Rebuild the table after every delete so the UI always reflects the
             // server's current totals and stays safe for repeated top-to-bottom use.
             // The "#" column is drawn here too, otherwise the numbers would vanish
@@ -232,36 +271,38 @@
                 currentRows = Array.isArray(rows) ? rows : [];
 
                 if (currentRows.length === 0) {
-                    $tbody.html('<tr><td colspan="4" class="text-center text-muted py-4">No quick-set locations are available.</td></tr>');
+                    $tbody.html('<tr><td colspan="5" class="text-center text-muted py-4">No quick-set locations are available.</td></tr>');
                     return;
                 }
 
                 const html = currentRows.map(function (row, index) {
                     const safeLocation = escapeHtml(row.location);
-                    const totalQuantity = Number(row.total_quantity || 0);
 
                     return `
                         <tr>
                             <td>${index + 1}</td>
                             <td>${safeLocation}</td>
+                            ${buildTotalCell(safeLocation, 'today', row.total_quantity)}
+                            ${buildTotalCell(safeLocation, 'yesterday', row.yesterday_total_quantity)}
                             <td>
-                                <button
-                                    type="button"
-                                    class="border-0 bg-transparent p-0 quick-set-total-btn"
-                                    data-location="${safeLocation}"
-                                    aria-label="View today immediate inventory products for ${safeLocation}"
-                                >
-                                    <span class="badge text-bg-primary quick-set-total">${totalQuantity}</span>
-                                </button>
-                            </td>
-                            <td class="text-end">
-                                <button
-                                    type="button"
-                                    class="btn btn-danger btn-sm quick-set-delete-btn"
-                                    data-location="${safeLocation}"
-                                >
-                                    Delete Today
-                                </button>
+                                <div class="d-flex flex-wrap justify-content-end gap-2">
+                                    <button
+                                        type="button"
+                                        class="btn btn-danger btn-sm quick-set-delete-btn"
+                                        data-location="${safeLocation}"
+                                        data-day="today"
+                                    >
+                                        Delete Today
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="btn btn-outline-danger btn-sm quick-set-delete-btn"
+                                        data-location="${safeLocation}"
+                                        data-day="yesterday"
+                                    >
+                                        Delete Yesterday
+                                    </button>
+                                </div>
                             </td>
                         </tr>
                     `;
@@ -272,12 +313,12 @@
 
             function setBusyState(isBusy) {
                 $('#quick_set_loading').toggleClass('show', isBusy);
-                $('#quick_set_delete_all').prop('disabled', isBusy);
+                $('.quick-set-delete-all-btn').prop('disabled', isBusy);
                 $('.quick-set-delete-btn').prop('disabled', isBusy);
                 $('.quick-set-total-btn').prop('disabled', isBusy);
             }
 
-            function submitResetInventory(location) {
+            function submitResetInventory(location, day) {
                 setBusyState(true);
 
                 $.ajax({
@@ -286,7 +327,8 @@
                     dataType: 'json',
                     data: {
                         _token: '{{ csrf_token() }}',
-                        location: location || ''
+                        location: location || '',
+                        inventory_day: day
                     },
                     success: function (response) {
                         if (response.day) {
@@ -294,21 +336,25 @@
                         }
 
                         if (response.date) {
-                            $('#quick_set_date_label').text(response.date);
+                            $('#quick_set_date_label, .quick-set-today-date').text(response.date);
+                        }
+
+                        if (response.yesterday_date) {
+                            $('.quick-set-yesterday-date').text(response.yesterday_date);
                         }
 
                         renderRows(response.rows || []);
                         Swal.fire({
                             icon: 'success',
                             title: 'Deleted',
-                            text: response.message || 'Today immediate inventory was deleted successfully.',
+                            text: response.message || 'Immediate inventory was deleted successfully.',
                             confirmButtonText: 'Close'
                         });
                     },
                     error: function (xhr) {
                         const errorMessage = resolveAjaxErrorMessage(
                             xhr,
-                            'Unable to delete today immediate inventory.'
+                            `Unable to delete ${day} immediate inventory.`
                         );
 
                         Swal.fire({
@@ -324,14 +370,14 @@
                 });
             }
 
-            function resetInventory(location) {
+            function resetInventory(location, day) {
                 const confirmText = location
-                    ? `Delete today's immediate inventory for ${location}?`
-                    : "Delete today's immediate inventory for all listed locations?";
+                    ? `Delete ${day}'s immediate inventory for ${location}?`
+                    : `Delete ${day}'s immediate inventory for all listed locations?`;
 
                 Swal.fire({
                     icon: 'warning',
-                    title: 'Delete today inventory',
+                    title: `Delete ${day} inventory`,
                     text: confirmText,
                     showCancelButton: true,
                     confirmButtonText: 'Delete',
@@ -340,21 +386,21 @@
                     reverseButtons: true
                 }).then(function (result) {
                     if (result.isConfirmed) {
-                        submitResetInventory(location);
+                        submitResetInventory(location, day);
                     }
                 });
             }
 
             $(document).on('click', '.quick-set-total-btn', function () {
-                openProductsModal($(this).data('location'));
+                openProductsModal($(this).data('location'), $(this).data('day'));
             });
 
             $(document).on('click', '.quick-set-delete-btn', function () {
-                resetInventory($(this).data('location'));
+                resetInventory($(this).data('location'), $(this).data('day'));
             });
 
-            $(document).on('click', '#quick_set_delete_all', function () {
-                resetInventory(null);
+            $(document).on('click', '.quick-set-delete-all-btn', function () {
+                resetInventory(null, $(this).data('day'));
             });
         });
     </script>
