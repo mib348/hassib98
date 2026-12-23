@@ -29,7 +29,8 @@
       border-collapse: separate;
       border-spacing: 0;
       color: #fff;
-      font-family: Faustina, serif;
+      /* Same font as the Bestellen info box: the theme body font from Theme settings. */
+      font-family: var(--font-body-family);
       font-size: clamp(15px, 3.8vw, 17px);
       margin: 0;
       table-layout: fixed;
@@ -375,7 +376,8 @@
     .yesterdayorderbtn.disabled .datum-button-label::after {
       content: "nicht verfügbar";
       display: block;
-      font-family: Faustina, serif;
+      /* Same font as the Bestellen info box: the theme body font from Theme settings. */
+      font-family: var(--font-body-family);
       font-size: 10px;
       font-weight: 400;
       line-height: 1.1;
