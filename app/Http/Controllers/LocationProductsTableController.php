@@ -175,8 +175,11 @@ class LocationProductsTableController extends Controller
                     'date' => $targetDate,
                 ]);
 
+                // DomainException = Shopify did not save it, see batchUpdateMetafields(): show that reason.
                 return response()->json([
-                    'message' => "Unable to delete {$inventoryDay} immediate inventory right now.",
+                    'message' => $exception instanceof \DomainException
+                        ? $exception->getMessage()
+                        : "Unable to delete {$inventoryDay} immediate inventory right now.",
                 ], 500);
             }
         }
@@ -365,7 +368,10 @@ class LocationProductsTableController extends Controller
                     'location' => $location,
                     'inventory_type' => $inventoryType,
                 ]);
-                return response()->json(['message' => 'An error occurred while saving data'], 500);
+                // DomainException = Shopify did not save it, see batchUpdateMetafields(): show that reason.
+                return response()->json([
+                    'message' => $e instanceof \DomainException ? $e->getMessage() : 'An error occurred while saving data',
+                ], 500);
             }
         // }
         // else{
@@ -606,6 +612,8 @@ class LocationProductsTableController extends Controller
      * @param array $mutations
      * @param string $metafieldKey
      * @return void
+     * @throws \DomainException when Shopify did not save the change. Its message is written for the admin,
+     *                          so the callers show it on the page. Other exceptions stay hidden behind a general text.
      */
     protected function batchUpdateMetafields($api, array $metafieldsToSet)
 	{
@@ -645,18 +653,38 @@ class LocationProductsTableController extends Controller
 
 		$response = $api->graph($mutation, $variables);
 
-		// Examine the response and handle errors or success
-		$data = $response['data']['metafieldsSet'] ?? null;
-		if ($data) {
-			if (!empty($data['userErrors'])) {
-				Log::error("Metafield set errors: " . json_encode($data['userErrors']));
-			} else {
-				foreach ($data['metafields'] as $mf) {
-					Log::info("Metafield updated/created: " . json_encode($mf));
-				}
-			}
-		} else {
-			Log::error("No response for metafieldsSet mutation");
+		// Shopify's answer is inside $response['body'] as a ResponseAccess object.
+		// json_encode + json_decode turns that object into a plain array.
+		$body = json_decode(json_encode($response['body'] ?? null), true);
+		$data = $body['data']['metafieldsSet'] ?? null;
+
+		// No answer about our save (too many requests at once, access refused, Shopify down):
+		// we cannot know that it was saved, so it must not look like a success.
+		if (!$data) {
+			Log::error("No response for metafieldsSet mutation", [
+				'status' => $response['status'] ?? null,
+				'errors' => $response['errors'] ?? null,
+				'body' => $body,
+			]);
+
+			throw new \DomainException('Shopify did not confirm the change, so it may be incomplete. Please try again.');
+		}
+
+		// userErrors is Shopify's list of reasons why it refused the save (empty list = saved).
+		// Shopify saves one call completely or not at all: one wrong product stops all products of this call.
+		if (!empty($data['userErrors'])) {
+			Log::error("Metafield set errors: " . json_encode($data['userErrors']));
+
+			// "field" is the path to the refused entry, e.g. ['metafields', '3', 'ownerId'] = entry 3 of the list
+			// we sent. Its ownerId ends with the product id, which gives the product name for the message.
+			$userError = $data['userErrors'][0];
+			$ownerId = $metafieldsToSet[$userError['field'][1] ?? null]['ownerId'] ?? '';
+			$productTitle = Products::where('product_id', basename($ownerId))->value('title');
+
+			throw new \DomainException(
+				'Shopify rejected the change' . ($productTitle ? " for \"{$productTitle}\"" : '')
+				. ': ' . rtrim($userError['message'], '.') . '. The change may be incomplete. Please check this and try again.'
+			);
 		}
 	}
 
@@ -856,8 +884,10 @@ class LocationProductsTableController extends Controller
             ];
         }
 
+        // Only products Shopify returned above. A product that was deleted in Shopify can still be in our weekday
+        // schedule, and sending it would make Shopify refuse the whole call, including the other products' deletes.
         $availableOnMutations = [];
-        foreach ($affectedProductIds as $productId) {
+        foreach (array_keys($existingMetafields) as $productId) {
             $availableOnMutations[] = [
                 'productId' => $productId,
                 'availableDays' => json_encode($this->fetchAvailableDays($productId)),

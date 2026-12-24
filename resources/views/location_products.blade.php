@@ -12,6 +12,11 @@
     .loading-icon.show {
         display: inline-block !important;
     }
+    /* The bin icons are plain icons, not buttons, so the locked fieldset does not stop clicks on them by itself */
+    #location_products_lists:disabled .remove-product-btn {
+        pointer-events: none;
+        opacity: 0.5;
+    }
     
     /* Base Column Styles */
     .day-column {
@@ -181,6 +186,8 @@
                     <div class="form-group mb-0">
                         <h5 for="strFilterLocation" class="admin-help-label">Location
                             @include('partials.admin_help_tooltip', ['text' => 'Choose the location whose inventory tables you want to edit. All visible quantity inputs below refresh for this selection.'])
+                            {{-- Spins while LoadList() fetches the chosen location, so the admin sees why the tables are locked --}}
+                            <div id="location_list_loading_icon" class="spinner-border spinner-border-sm text-danger loading-icon" role="status"></div>
                         </h5>
                         <select id="strFilterLocation" name="strFilterLocation" class="form-select">
                             <option value="" selected>--- Select Location ---</option>
@@ -202,6 +209,11 @@
                 </div>
             </div>
 
+            {{-- Everything that shows or saves a location's products sits in this fieldset. While it is "disabled" the
+                 browser locks every button and dropdown inside. It starts locked, and LoadList() only unlocks it once
+                 the chosen location's products are on screen: saving earlier would store empty rows, or the previous
+                 location's products, and overwrite the real schedule. --}}
+            <fieldset id="location_products_lists" disabled>
             <br>
             <!-- Preorders Table -->
             <div class="d-flex flex-wrap align-items-center mb-2" style="gap: 10px;">
@@ -289,7 +301,7 @@
                     </div>
                 </div>
             </form> --}}
-
+            </fieldset>
 
             <br>
             @php
@@ -752,10 +764,31 @@
                 $quantitySelectsToSet.val('999');
             });
 
+            // The request that is fetching a location's products right now (or the last finished one).
+            let listRequest = null;
+
+            // Lock (true) or unlock (false) everything below the location dropdown. The lock sits on the fieldset
+            // around the tables and not on each button, because a request that finishes in the meantime switches
+            // its own buttons back on. Inside a locked fieldset they stay locked anyway.
+            function setListLocked(locked) {
+                $('#location_products_lists').prop('disabled', locked);
+            }
+
+            // Fetch the chosen location's products and show them in the tables.
+            // Locked from here until the tables are filled, see the fieldset in the HTML above.
             function LoadList(){
                 const location = $('#strFilterLocation').val();
 
-                $.ajax({
+                // The admin switched the location again before the last answer came: drop that older request,
+                // otherwise its late answer would put the wrong location's products into the tables.
+                if (listRequest) {
+                    listRequest.abort();
+                }
+
+                setListLocked(true);
+                $('#location_list_loading_icon').addClass('show');
+
+                listRequest = $.ajax({
                     url: "{{ route('getLocationsProductsJSON') }}",
                     type: "GET",
                     data: {
@@ -787,12 +820,37 @@
                             if (response.data.snacks_and_drinks) {
                                 populateTable(response.data.snacks_and_drinks, 'snacks_and_drinks');
                             }
+
+                            // Now the tables really show the chosen location, so saving is safe again.
+                            setListLocked(false);
                         }
                     },
                     error: function (request, status, error) {
+                        // We dropped this request ourselves above, the newer one is already loading.
+                        if (status === 'abort') {
+                            return;
+                        }
+
                         const errorMessage = resolveAjaxErrorMessage(request, "An error occurred while loading data.");
                         console.error('Error fetching data:', errorMessage, request);
-                        alert(errorMessage);
+
+                        // The tables do not show the chosen location, so they stay locked. Choosing the SAME location
+                        // again does not reload it (the dropdown did not change), that is why there is a Try again button.
+                        Swal.fire({
+                            icon: 'error',
+                            title: 'Unable to load the products',
+                            text: `Saving is locked until the list has loaded. Please check your connection and try again. (${errorMessage})`,
+                            confirmButtonText: 'Try again',
+                            showCancelButton: true,
+                            cancelButtonText: 'Close'
+                        }).then(function (result) {
+                            if (result.isConfirmed) {
+                                LoadList();
+                            }
+                        });
+                    },
+                    complete: function () {
+                        $('#location_list_loading_icon').removeClass('show');
                     }
                 });
             }
