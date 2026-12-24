@@ -1,17 +1,16 @@
 {% comment %}
   WHAT THIS DOES
   Shows the Bestellen info box font (the theme body font from Theme settings)
-  wherever a page still asks for the old font "Faustina".
+  instead of the old font "Faustina", but ONLY in the places the client cannot
+  change himself in PageFly:
+    1. the location bar at the top (it is on every page)
+    2. the date page (/pages/datum) and the order menu (/pages/order-menue)
+  All other pages keep exactly the font the client picked for them in PageFly.
 
   WHY IT IS NEEDED
   PageFly writes the font name into its own generated files. Each time a page is
   published in the PageFly builder, those files are rewritten and "Faustina" can
   come back. PageFly does not manage this file, so a publish does not reset it.
-
-  HOW IT WORKS
-  @font-face tells the browser which font file belongs to a font name. Below we
-  say: the name "Faustina" belongs to the theme body font file. Pages can keep
-  asking for "Faustina", but visitors see the info box font.
 
   WHERE IT IS LOADED
   At the very end of <body> in layout/theme.liquid and layout/theme.pagefly.liquid.
@@ -22,24 +21,37 @@
   assign replacement_font = settings.type_body_font
   assign replacement_font_bold = replacement_font | font_modify: 'weight', 'bold' | default: replacement_font
 -%}
-{%- comment -%} System fonts (like Arial) have no font file to point to, so there is nothing to do for them. {%- endcomment -%}
-{%- unless replacement_font.system? -%}
-  <style>
-    {%- comment -%}
-      Faustina exists in the thicknesses 300 to 800. We write one rule for each, so ours
-      always matches the one PageFly loads. 300-500 = normal file, 600-800 = bold file.
-      The browser only downloads a file when text on the page really uses it.
-    {%- endcomment -%}
-    {%- for step in (3..8) -%}
-      {%- assign face = replacement_font -%}
-      {%- if step >= 6 -%}{%- assign face = replacement_font_bold -%}{%- endif %}
-      @font-face {
-        font-family: Faustina;
-        font-style: normal;
-        font-weight: {{ step | times: 100 }};
-        font-display: swap;
-        src: url("{{ face | font_url }}") format("woff2");
-      }
-    {%- endfor %}
-  </style>
-{%- endunless -%}
+{%- comment -%} 1. Location bar: only its text gets the font, the pink ABBRECHEN button stays as it is. {%- endcomment -%}
+<style>
+  .location_bar .location_bar_text {
+    font-family: var(--font-body-family) !important;
+  }
+</style>
+{%- comment -%}
+  2. Date page and order menu: @font-face tells the browser which font file belongs to a
+  font name. Here we say: the name "Faustina" belongs to the theme body font file. These two
+  pages can keep asking for "Faustina", but visitors see the info box font.
+{%- endcomment -%}
+{%- if request.path == '/pages/datum' or request.path == '/pages/order-menue' -%}
+  {%- comment -%} System fonts (like Arial) have no font file to point to, so there is nothing to do for them. {%- endcomment -%}
+  {%- unless replacement_font.system? -%}
+    <style>
+      {%- comment -%}
+        Faustina exists in the thicknesses 300 to 800. We write one rule for each, so ours
+        always matches the one PageFly loads. 300-500 = normal file, 600-800 = bold file.
+        The browser only downloads a file when text on the page really uses it.
+      {%- endcomment -%}
+      {%- for step in (3..8) -%}
+        {%- assign face = replacement_font -%}
+        {%- if step >= 6 -%}{%- assign face = replacement_font_bold -%}{%- endif %}
+        @font-face {
+          font-family: Faustina;
+          font-style: normal;
+          font-weight: {{ step | times: 100 }};
+          font-display: swap;
+          src: url("{{ face | font_url }}") format("woff2");
+        }
+      {%- endfor %}
+    </style>
+  {%- endunless -%}
+{%- endif -%}
