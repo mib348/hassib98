@@ -937,6 +937,9 @@
     {% if request.path == '/pages/datum' or request.path == '/pages/bestellen' %}
       {% render 'pagefly-order-ui-persistence' %}
     {% endif %}
+
+    {% comment %} Old font name "Faustina" shows the info box font. Must stay last in <body>, see the snippet. {% endcomment %}
+    {% render 'pagefly-font-persistence' %}
   </body>
 </html>
 {% comment %}
