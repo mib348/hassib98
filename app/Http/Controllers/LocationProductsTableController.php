@@ -85,7 +85,7 @@ class LocationProductsTableController extends Controller
     public function quickSet()
     {
         $todayContext = $this->getTodayContext();
-        $locations = $this->getQuickSetLocationsQuery()->get(['name']);
+        $locations = $this->getQuickSetLocationsQuery()->get(['id', 'name']);
 
         return view('location_products_quick_set', [
             'rows' => $this->buildQuickSetRowsWithYesterday($locations, $todayContext),
@@ -97,7 +97,8 @@ class LocationProductsTableController extends Controller
 
     /**
      * Delete only today's OR only yesterday's immediate inventory for one quick-set
-     * location, or for every quick-set location when no location is supplied.
+     * location, or for every quick-set location when no location is supplied (Delete All).
+     * Delete All skips the locations whose "Exclude" switch is on.
      * "inventory_day" picks the day; without it the action means today, as before.
      *
      * We do not reuse store() here because store() replaces the full location
@@ -121,20 +122,35 @@ class LocationProductsTableController extends Controller
         $locationsQuery = $this->getQuickSetLocationsQuery();
 
         if (!empty($validated['location'])) {
+            // One row's own delete button: this location was picked on purpose, so Exclude does not block it.
             $locationsQuery->where('name', $validated['location']);
+        } else {
+            // Delete All: leave out every location whose Exclude switch is on. The saved switches are read
+            // here on the server, so an excluded location stays safe whatever the browser sends.
+            $locationsQuery->whereNotIn('id', PersonalNotepad::getQuickSetExcludedLocationIds());
         }
 
         $locations = $locationsQuery->get(['name']);
 
         if ($locations->isEmpty()) {
             return response()->json([
-                'message' => 'The selected location is not available in Location Products Quick Set.',
+                'message' => empty($validated['location'])
+                    ? 'Nothing was deleted, because every location is excluded from Delete All.'
+                    : 'The selected location is not available in Location Products Quick Set.',
             ], 404);
         }
 
         $locationNames = $locations->pluck('name')->all();
+
+        // Delete All checks the products of ALL quick-set locations (excluded ones too), like the table does.
+        // Otherwise stock of a product that is only scheduled at an excluded location would be left behind.
+        // This list only says which products to check: entries are removed for $locationNames alone.
+        $productLocationNames = empty($validated['location'])
+            ? $this->getQuickSetLocationsQuery()->pluck('name')->all()
+            : $locationNames;
+
         $affectedProductIds = LocationProductsTable::query()
-            ->whereIn('location', $locationNames)
+            ->whereIn('location', $productLocationNames)
             ->where('inventory_type', 'immediate')
             // Yesterday: check products of every weekday, see buildQuickSetRows() for the reason.
             ->when(!$isYesterday, fn ($query) => $query->where('day', $todayContext['day']))
@@ -165,7 +181,7 @@ class LocationProductsTableController extends Controller
             }
         }
 
-        $allQuickSetLocations = $this->getQuickSetLocationsQuery()->get(['name']);
+        $allQuickSetLocations = $this->getQuickSetLocationsQuery()->get(['id', 'name']);
         $message = empty($affectedProductIds)
             ? "No immediate inventory was found for the selected quick-set scope {$inventoryDay}."
             : ucfirst($inventoryDay) . ' immediate inventory was deleted successfully.';
@@ -897,6 +913,7 @@ class LocationProductsTableController extends Controller
     /**
      * One row per location holding both days: the normal keys are today's stock, the
      * "yesterday_" keys are the leftovers the storefront still sells as yesterday's items.
+     * "id" and "excluded" belong to the location's Exclude switch (excluded = true: Delete All skips it).
      */
     protected function buildQuickSetRowsWithYesterday($locations, array $todayContext): array
     {
@@ -906,9 +923,14 @@ class LocationProductsTableController extends Controller
         $yesterdayRows = collect($this->buildQuickSetRows($locations, null, $this->getYesterdayDate($todayContext)))
             ->keyBy('location');
 
+        $locationIds = $locations->pluck('id', 'name');
+        $excludedLocationIds = PersonalNotepad::getQuickSetExcludedLocationIds();
+
         return array_map(fn ($row) => $row + [
             'yesterday_total_quantity' => $yesterdayRows[$row['location']]['total_quantity'],
             'yesterday_products' => $yesterdayRows[$row['location']]['products'],
+            'id' => $locationIds[$row['location']],
+            'excluded' => in_array($locationIds[$row['location']], $excludedLocationIds, true),
         ], $todayRows);
     }
 
